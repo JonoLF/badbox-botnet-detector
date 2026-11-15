@@ -1,0 +1,33 @@
+[project]
+name = "videostrong-botnet-detector"
+version = "0.1.0"
+description = "Check an Android TV box over adb for known botnet indicators."
+readme = "README.md"
+authors = [
+    { name = "Jonathan Faller" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "tqdm>=4.70.1",
+]
+
+[project.scripts]
+videostrong-botnet-detector = "videostrong_botnet_detector.run:main"
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.5",
+    "ty>=0.0.104",
+    "types-tqdm>=4.70.0.20261106",
+]
+
+[tool.ruff]
+line-length = 120
+indent-width = 4
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "N"]
