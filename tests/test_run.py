@@ -236,12 +236,12 @@ class TestCommandLine:
     def test_incorrect_inputs_device(
         self, address: str, command_fakes: dict[str, MagicMock], capsys: pytest.CaptureFixture[str]
     ) -> None:
-        code, _, errors = run_main(["--device", address], capsys)
+        code, _, errors = run_main(["--only-device-checks", address], capsys)
         assert code == 2
         assert "host:port" in errors
         assert_nothing_started(command_fakes)
 
-    @pytest.mark.parametrize("option", ("--interface", "--hours", "--device", "--capture-file"))
+    @pytest.mark.parametrize("option", ("--interface", "--hours", "--only-device-checks", "--only-network-check"))
     def test_incorrect_inputs_option_without_a_value(
         self, option: str, command_fakes: dict[str, MagicMock], capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -255,7 +255,9 @@ class TestCommandLine:
         assert run_main(arguments, capsys)[0] == 2
         assert_nothing_started(command_fakes)
 
-    @pytest.mark.parametrize("partial", (["--device", DEVICE_ADDRESS], ["--capture-file", "c.log"]), ids=repr)
+    @pytest.mark.parametrize(
+        "partial", (["--only-device-checks", DEVICE_ADDRESS], ["--only-network-check", "c.log"]), ids=repr
+    )
     @pytest.mark.parametrize("full_option", (["--interface", "eno1"], ["--hours", "3"]), ids=repr)
     def test_internal_errors(
         self,
@@ -272,11 +274,11 @@ class TestCommandLine:
     @pytest.mark.parametrize(
         "arguments",
         (
-            ["--device", DEVICE_ADDRESS, "--hours", "2"],
-            ["--capture-file", "c.log", "--hours", "2"],
-            ["--device", DEVICE_ADDRESS, "--capture-file", "c.log", "--interface", "eno1"],
-            ["--device", DEVICE_ADDRESS, "--capture-file", "c.log", "--hours", "3"],
-            ["--interface", "eno1", "--device", DEVICE_ADDRESS, "--hours", "3"],
+            ["--only-device-checks", DEVICE_ADDRESS, "--hours", "2"],
+            ["--only-network-check", "c.log", "--hours", "2"],
+            ["--only-device-checks", DEVICE_ADDRESS, "--only-network-check", "c.log", "--interface", "eno1"],
+            ["--only-device-checks", DEVICE_ADDRESS, "--only-network-check", "c.log", "--hours", "3"],
+            ["--interface", "eno1", "--only-device-checks", DEVICE_ADDRESS, "--hours", "3"],
         ),
         ids=repr,
     )
@@ -294,10 +296,10 @@ class TestCommandLine:
             ([], (None, 2, None, None)),
             (["--interface", "eno1", "--hours", "5"], ("eno1", 5, None, None)),
             (["--hours", "2"], (None, 2, None, None)),
-            (["--device", DEVICE_ADDRESS], (None, 2, DEVICE_ADDRESS, None)),
-            (["--capture-file", "/c/box.log"], (None, 2, None, Path("/c/box.log"))),
+            (["--only-device-checks", DEVICE_ADDRESS], (None, 2, DEVICE_ADDRESS, None)),
+            (["--only-network-check", "/c/box.log"], (None, 2, None, Path("/c/box.log"))),
             (
-                ["--device", DEVICE_ADDRESS, "--capture-file", "/c/box.log"],
+                ["--only-device-checks", DEVICE_ADDRESS, "--only-network-check", "/c/box.log"],
                 (None, 2, DEVICE_ADDRESS, Path("/c/box.log")),
             ),
         ),
@@ -344,8 +346,8 @@ class TestCommandLine:
         for option, metavar in (
             ("--interface", "NAME"),
             ("--hours", "N"),
-            ("--device", "HOST:PORT"),
-            ("--capture-file", "PATH"),
+            ("--only-device-checks", "HOST:PORT"),
+            ("--only-network-check", "PATH"),
         ):
             assert re.search(rf"{option}\s+{metavar}\b", output)
         assert "--version" in output
@@ -381,7 +383,7 @@ class TestCommandLine:
     def test_a_usage_error_starts_nothing(
         self, command_fakes: dict[str, MagicMock], capsys: pytest.CaptureFixture[str]
     ) -> None:
-        assert run_main(["--device", DEVICE_ADDRESS, "--hours", "3"], capsys)[0] == 2
+        assert run_main(["--only-device-checks", DEVICE_ADDRESS, "--hours", "3"], capsys)[0] == 2
         assert_nothing_started(command_fakes)
 
 
@@ -1557,7 +1559,7 @@ class TestRunWithQuarantine:
         status, output, _ = run_it()
         assert status == 2
         assert "THE REPORT" not in output
-        assert "uv run badbox-botnet-detector --capture-file PATH" in output
+        assert "uv run badbox-botnet-detector --only-network-check PATH" in output
         assert "make run" not in output
         thread.join.assert_not_called()
         fakes["end_quarantine"].assert_called_once()
@@ -1962,7 +1964,7 @@ class TestMain:
             patch(f"{MODULE}.run_partial_check") as fake_partial,
             patch(f"{MODULE}.authenticate_sudo") as fake_sudo,
         ):
-            code, _, _ = run_main(["--capture-file", "c.log", "--interface", "eno1"], capsys)
+            code, _, _ = run_main(["--only-network-check", "c.log", "--interface", "eno1"], capsys)
         assert code == 2
         fake_partial.assert_not_called()
         fake_sudo.assert_not_called()

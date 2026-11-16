@@ -1,10 +1,10 @@
 """The one command, badbox-botnet-detector.
 
-Without --device and --capture-file it runs the full check: isolate the port, capture the traffic and scan the box,
-then print one report. The run is timed and ends by itself. Ctrl-C is the early abort.
+Without --only-device-checks and --only-network-check it runs the full check: isolate the port, capture the traffic and
+scan the box, then print one report. The run is timed and ends by itself. Ctrl-C is the early abort.
 
-With --device, --capture-file or both it runs only the parts that were named. No quarantine is started, nothing is
-captured and sudo is never called.
+With --only-device-checks, --only-network-check or both it runs only the parts that were named. No quarantine is
+started, nothing is captured and sudo is never called.
 """
 
 import dataclasses
@@ -52,11 +52,11 @@ MAXIMUM_PORT = 65535
 NO_DEVICE_ITEM = scan.UncheckedItem("device checks", "no device address was given")
 NO_CAPTURE_ITEM = scan.UncheckedItem("network indicators", "no capture was supplied")
 COMMAND_DESCRIPTION = (
-    "Detect the BADBOX botnet on an Android TV box. Without --device and --capture-file it isolates the box, "
-    "captures its traffic and scans it. With one or both of them it runs only those parts. "
+    "Detect the BADBOX botnet on an Android TV box. Without --only-device-checks and --only-network-check it isolates "
+    "the box, captures its traffic and scans it. With one or both of them it runs only those parts. "
     "Exit status 0: no finding and all checks ran. 1: a finding. 2: an error, or a check did not run."
 )
-CAPTURE_CHECK_HINT = "uv run badbox-botnet-detector --capture-file PATH [--device HOST:PORT]"
+CAPTURE_CHECK_HINT = "uv run badbox-botnet-detector --only-network-check PATH [--only-device-checks HOST:PORT]"
 EXIT_STATUS_ERROR = scan.EXIT_STATUS_INCOMPLETE
 TYPER_INTERRUPT_STATUS = 130
 # The script cleans up in seconds after its input closes. A wait this long is reported, and the wait goes on.
@@ -787,14 +787,19 @@ def run_from_command_line(
     device: Annotated[
         str | None,
         typer.Option(
+            "--only-device-checks",
             metavar="HOST:PORT",
             parser=parse_device_address,
-            help="Run only the device checks, on a box that is already reachable.",
+            help="Run only the device checks, on a box that is already reachable. No quarantine and no capture.",
         ),
     ] = None,
     capture_file: Annotated[
         Path | None,
-        typer.Option(metavar="PATH", help="Run only the network check, on a saved capture file as tcpdump wrote it."),
+        typer.Option(
+            "--only-network-check",
+            metavar="PATH",
+            help="Run only the network check, on a saved capture file as tcpdump wrote it.",
+        ),
     ] = None,
     version_requested: Annotated[
         bool, typer.Option("--version", callback=print_version, is_eager=True, help="Show the version and exit.")
@@ -803,7 +808,9 @@ def run_from_command_line(
     """Check the options, then run the command. Every error of the program is printed and gives exit status 2."""
     is_partial_run = device is not None or capture_file is not None
     if is_partial_run and (interface is not None or hours is not None):
-        context.fail("--interface and --hours apply to the full run, so not with --device or --capture-file")
+        context.fail(
+            "--interface and --hours apply to the full run, so not with --only-device-checks or --only-network-check"
+        )
     period_hours = capture.DEFAULT_PERIOD_HOURS if hours is None else hours
     # typer turns KeyboardInterrupt into exit status 130 and an EOFError into 1, so both are handled here.
     try:

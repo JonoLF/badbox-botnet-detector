@@ -32,7 +32,7 @@ The Linux kernel must also provide these functions:
 - The iptables extension modules `conntrack` (with the option `--ctdir`), `tcp` and `comment`.
 - Socket destruction for `ss -K`. This is the kernel option `CONFIG_INET_DIAG_DESTROY`.
 
-A partial run (`--device` or `--capture-file`) needs `adb` only for `--device`, and needs none of the other tools. For development you also need [shellcheck](https://www.shellcheck.net/) and [bats](https://bats-core.readthedocs.io/). The `make check` target uses shellcheck, and the `make test` target uses bats. On Debian and Ubuntu, run `sudo apt install shellcheck bats`.
+A partial run (`--only-device-checks` or `--only-network-check`) needs `adb` only for `--only-device-checks`, and needs none of the other tools. For development you also need [shellcheck](https://www.shellcheck.net/) and [bats](https://bats-core.readthedocs.io/). The `make check` target uses shellcheck, and the `make test` target uses bats. On Debian and Ubuntu, run `sudo apt install shellcheck bats`.
 
 ### Steps
 
@@ -46,7 +46,7 @@ There is one command: `uv run badbox-botnet-detector`. You can also start it wit
 
 ```sh
 uv run badbox-botnet-detector [--interface NAME] [--hours N]
-uv run badbox-botnet-detector [--device HOST:PORT] [--capture-file PATH]
+uv run badbox-botnet-detector [--only-device-checks HOST:PORT] [--only-network-check PATH]
 uv run badbox-botnet-detector --help
 uv run badbox-botnet-detector --version
 ```
@@ -57,30 +57,30 @@ uv run badbox-botnet-detector --version
 | --- | --- |
 | `--interface NAME` | The Ethernet port for the box. Full check only. Without it, the program lists the wired Ethernet ports and asks. |
 | `--hours N` | The length of the capture, as a whole number of hours. Full check only. The default is 2. The minimum is 2. |
-| `--device HOST:PORT` | Run the device checks only, on a box that you can already reach. The port must be from 1 to 65535. |
-| `--capture-file PATH` | Run the network check only, on a saved capture file. |
+| `--only-device-checks HOST:PORT` | Run the device checks only, on a box that you can already reach. The port must be from 1 to 65535. |
+| `--only-network-check PATH` | Run the network check only, on a saved capture file. |
 | `--help`, `-h`, `--version` | Show the help or the version and stop. |
 
-`--interface` or `--hours` together with `--device` or `--capture-file` is a usage error. The program stops with status 2 before it does anything.
+`--interface` or `--hours` together with `--only-device-checks` or `--only-network-check` is a usage error. The program stops with status 2 before it does anything.
 
 ### What runs
 
-Without `--device` and without `--capture-file`, the command does the full timed check. With one or both of them, the command does a partial run. A partial run starts no quarantine, records no capture and never calls `sudo`.
+Without `--only-device-checks` and without `--only-network-check`, the command does the full timed check. With one or both of them, the command does a partial run. A partial run starts no quarantine, records no capture and never calls `sudo`.
 
 | Options | Quarantine and capture | Device checks | Network check | Item that was not checked |
 | --- | --- | --- | --- | --- |
 | none | yes | yes | yes, on the new capture | none |
-| `--device` | no | yes | no | `network indicators`: no capture was supplied |
-| `--capture-file` | no | no | yes | `device checks`: no device address was given |
-| `--device` and `--capture-file` | no | yes | yes | none |
+| `--only-device-checks` | no | yes | no | `network indicators`: no capture was supplied |
+| `--only-network-check` | no | no | yes | `device checks`: no device address was given |
+| `--only-device-checks` and `--only-network-check` | no | yes | yes | none |
 
 A partial run prints the report and does not write a report file. The device checks show their progress bar. Example:
 
 ```sh
-uv run badbox-botnet-detector --device 192.168.77.14:5555 --capture-file captures/capture-2026-11-15T18-41-00.log
+uv run badbox-botnet-detector --only-device-checks 192.168.77.14:5555 --only-network-check captures/capture-2026-11-15T18-41-00.log
 ```
 
-For `--device`, accept the debugging prompt on the television when it appears. If the device checks fail, the program prints the error at once and still checks the capture file, if you gave one. If the capture file does not exist or the program cannot read it, the report shows the network indicators as not checked.
+For `--only-device-checks`, accept the debugging prompt on the television when it appears. If the device checks fail, the program prints the error at once and still checks the capture file, if you gave one. If the capture file does not exist or the program cannot read it, the report shows the network indicators as not checked.
 
 ### The full check, step by step
 
@@ -121,7 +121,7 @@ The full check writes these files to the directory `captures/` in the root direc
 
 ### Ctrl-C
 
-Ctrl-C is the early abort of the full check. The terminal sends the signal to the program and to the script. The program aborts the device checks, closes the pipe, waits for the script to clean up, and exits with status 2 (if the report already exists, the status is the status of the report). If no report exists yet, the capture stays in `captures/`, and the program prints `uv run badbox-botnet-detector --capture-file PATH [--device HOST:PORT]` so that you can check the capture later. In a partial run, Ctrl-C stops the program with status 2.
+Ctrl-C is the early abort of the full check. The terminal sends the signal to the program and to the script. The program aborts the device checks, closes the pipe, waits for the script to clean up, and exits with status 2 (if the report already exists, the status is the status of the report). If no report exists yet, the capture stays in `captures/`, and the program prints `uv run badbox-botnet-detector --only-network-check PATH [--only-device-checks HOST:PORT]` so that you can check the capture later. In a partial run, Ctrl-C stops the program with status 2.
 
 ## How the program works
 
