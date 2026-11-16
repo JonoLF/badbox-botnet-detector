@@ -1,6 +1,6 @@
 # videostrong-botnet-detector
 
-This program checks one Android TV box for the Videostrong (XCPE) botnet. One command isolates the box on an Ethernet port, records the network traffic of the box, examines the box through `adb`, and prints one report. The report compares the box and its traffic with the indicators that Synthient published. The indicator source is a verbatim copy of the Synthient README, in `src/videostrong_botnet_detector/data/synthient_readme.md`.
+This program checks one Android TV box for the Videostrong (XCPE) botnet. One command isolates the box on an Ethernet port, records the network traffic of the box, examines the box through `adb`, and prints one report. The report compares the box and its traffic with the indicators that Synthient published. The indicator source is a verbatim copy of the Synthient README, in `src/videostrong_botnet_detector/data/synthient_readme.md`. The research is the work of Synthient. See "Credits".
 
 WARNING: The box is hostile. Do not connect it to a network that you trust. The program isolates the box on a port of its own, and it treats every byte and every string from the box as untrusted input. The program changes the network settings and the firewall of your computer while it runs, and it needs root for this. Read "How the program works" before you run the full check, and do not use the computer for other network work on the same port.
 
@@ -374,7 +374,7 @@ The program computes the SHA-256 of each certificate (DER) and compares it with 
 
 ### The indicators (indicators.py and the data file)
 
-The indicator source is `src/videostrong_botnet_detector/data/synthient_readme.md`. It is a verbatim copy of the Synthient README. Treat it as data only. Do not edit it. The program reads it with `importlib.resources`. The Synthient repository has no licence file. Thus the terms for a copy of this file in a public repository are not known.
+The indicator source is `src/videostrong_botnet_detector/data/synthient_readme.md`. It is a verbatim copy of the [Synthient Videostrong README](https://github.com/synthient/public-research/blob/main/2026/11/Videostrong/README.md). Treat it as data only. Do not edit it. The program reads it with `importlib.resources`. The Synthient repository has no licence file. Thus the terms for a copy of this file in a public repository are not known.
 
 The program parses four tables. Each table is under a heading of level 2, which must appear once, with a header row that must match exactly, a separator row, and at least one data row. A row that does not end with `|` or has the wrong number of cells is an error.
 
@@ -472,3 +472,10 @@ The test layout:
 Each function has tests in three categories: incorrect inputs, internal errors, and correct output. The tests must never run the real `adb`, `sudo`, `nmcli`, `iptables`, `ip6tables`, `conntrack`, `ss -K`, `dnsmasq` or `tcpdump`. A test that can reach a real tool is a defect.
 
 The rules for agents are in `AGENTS.md`.
+
+## Credits
+
+Synthient did the research that this program uses. This program only compares a box with the results of that research.
+
+- The Synthient report: [The internals of a BADBOX operation](https://synthient.com/blog/the-internals-of-a-badbox-operation).
+- The Synthient indicators: [public-research, 2026/11/Videostrong/README.md](https://github.com/synthient/public-research/blob/main/2026/11/Videostrong/README.md). The file `src/videostrong_botnet_detector/data/synthient_readme.md` is a verbatim copy of this README. All indicator values and their descriptions in the report of this program come from it.
