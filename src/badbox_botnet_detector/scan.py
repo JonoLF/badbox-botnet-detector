@@ -61,6 +61,8 @@ AUTHORISATION_RETRY_INTERVAL_SECONDS = 10.0
 AUTHORISATION_WAIT_LIMIT_SECONDS = 600.0
 PERMISSION_DENIED_SUFFIX = "Permission denied"
 PERMISSION_DENIED_EXAMPLE_COUNT = 5
+REPORT_TITLE = "# BADBOX botnet detector report"
+MARKDOWN_SPECIAL_CHARACTER_PATTERN = re.compile(r"[\\`*_\[\]<>&|~!#]")
 PEM_CERTIFICATE_BLOCK_PATTERN = re.compile(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.DOTALL)
 
 
@@ -890,14 +892,35 @@ def escape_text(text: str) -> str:
     )
 
 
+def markdown_code(text: str) -> str:
+    """Return text as a Markdown code span, so that a renderer shows it literally.
+
+    A hostile device controls many strings of the report. Outside a code span, such a string could add a link, an image
+    that a renderer loads, or HTML. The span uses more backticks than the longest run of backticks in the text.
+    """
+    escaped = escape_text(text)
+    if escaped == "":
+        return "(empty)"
+    longest_run = max((len(run) for run in re.findall(r"`+", escaped)), default=0)
+    fence = "`" * (longest_run + 1)
+    padding = " " if escaped[0] in "` " or escaped[-1] in "` " else ""
+    return f"{fence}{padding}{escaped}{padding}{fence}"
+
+
+def markdown_text(text: str) -> str:
+    """Return prose with each character that has a meaning in Markdown escaped, so that it renders literally."""
+    return MARKDOWN_SPECIAL_CHARACTER_PATTERN.sub(r"\\\g<0>", escape_text(text))
+
+
 def format_device_section(result: ScanResult) -> list[str]:
     require_scan_result(result)
     return [
-        "Device",
-        f"  Address: {escape_text(result.device_serial)}",
-        f"  Model: {escape_text(result.device_model)}",
-        f"  Android version: {escape_text(result.android_version)}",
-        f"  Build fingerprint: {escape_text(result.build_fingerprint)}",
+        "## Device",
+        "",
+        f"- **Address:** {markdown_code(result.device_serial)}",
+        f"- **Model:** {markdown_code(result.device_model)}",
+        f"- **Android version:** {markdown_code(result.android_version)}",
+        f"- **Build fingerprint:** {markdown_code(result.build_fingerprint)}",
     ]
 
 
@@ -905,48 +928,51 @@ def format_indicator_section(result: ScanResult) -> list[str]:
     require_scan_result(result)
     indicators = result.indicators
     return [
-        "Indicator set",
-        f"  Source: {INDICATORS_FILE_DESCRIPTION}",
-        f"  File observables: {len(indicators.file_observables)} rows",
-        f"  Certificate fingerprints: {len(indicators.certificate_fingerprints)} rows",
-        f"  SDK identifiers: {len(indicators.sdk_identifiers)} rows",
-        f"  Network observables: {len(indicators.network_observables)} rows",
-        f"  Package names taken from the file observables: {len(indicators.package_names)}",
+        "## Indicator set",
+        "",
+        f"- **Source:** `{INDICATORS_FILE_DESCRIPTION}`",
+        f"- **File observables:** {len(indicators.file_observables)} rows",
+        f"- **Certificate fingerprints:** {len(indicators.certificate_fingerprints)} rows",
+        f"- **SDK identifiers:** {len(indicators.sdk_identifiers)} rows",
+        f"- **Network observables:** {len(indicators.network_observables)} rows",
+        f"- **Package names taken from the file observables:** {len(indicators.package_names)}",
     ]
 
 
 def format_coverage_section(result: ScanResult) -> list[str]:
     require_scan_result(result)
     return [
-        "Coverage of each check",
-        f"  Installed packages: {result.package_count}",
-        f"  APK files listed, base and split: {result.apk_listed_file_count}",
-        f"  APK files checked completely: {result.apk_file_count}",
-        f"  APK entries hashed: {result.apk_entry_count}",
-        f"  Files swept on the device: {result.swept_file_count}",
-        f"  APK signer certificates compared: {result.signer_certificate_count}",
-        f"  OTA certificates compared: {result.ota_certificate_count}",
+        "## Coverage of each check",
+        "",
+        f"- **Installed packages:** {result.package_count}",
+        f"- **APK files listed, base and split:** {result.apk_listed_file_count}",
+        f"- **APK files checked completely:** {result.apk_file_count}",
+        f"- **APK entries hashed:** {result.apk_entry_count}",
+        f"- **Files swept on the device:** {result.swept_file_count}",
+        f"- **APK signer certificates compared:** {result.signer_certificate_count}",
+        f"- **OTA certificates compared:** {result.ota_certificate_count}",
     ]
 
 
 def format_findings_section(result: ScanResult) -> list[str]:
     require_scan_result(result)
-    lines = [f"Findings ({len(result.findings)})"]
+    lines = [f"## Findings ({len(result.findings)})", ""]
     if not result.findings:
-        lines.append("  None.")
+        lines.append("None.")
         return lines
     for kind in FindingKind:
         kind_findings = [finding for finding in result.findings if finding.kind is kind]
         if not kind_findings:
             continue
-        lines.append(f"  {kind.value} ({len(kind_findings)})")
+        lines.extend([f"### {kind.value} ({len(kind_findings)})", ""])
         if kind is FindingKind.PACKAGE_NAME:
-            lines.append(f"    {PACKAGE_NAME_MATCH_LABEL}")
+            lines.extend([PACKAGE_NAME_MATCH_LABEL, ""])
         for finding in kind_findings:
-            lines.append(f"    Location: {escape_text(finding.location)}")
-            lines.append(f"      Indicator value: {escape_text(finding.indicator_value)}")
-            lines.append(f"      Description: {escape_text(finding.description)}")
-    return lines
+            lines.append(f"- **Location:** {markdown_code(finding.location)}")
+            lines.append(f"  - **Indicator value:** {markdown_code(finding.indicator_value)}")
+            lines.append(f"  - **Description:** {markdown_text(finding.description)}")
+        lines.append("")
+    return lines[:-1]
 
 
 def describe_real_capture_period(result: ScanResult) -> str | None:
@@ -960,65 +986,73 @@ def describe_real_capture_period(result: ScanResult) -> str | None:
 
 def format_network_section(result: ScanResult) -> list[str]:
     require_scan_result(result)
-    lines = ["Network"]
+    lines = ["## Network", ""]
     if result.capture_path is None:
-        lines.append("  No capture was supplied, so no network traffic was checked.")
+        lines.append("No capture was supplied, so no network traffic was checked.")
         return lines
-    lines.append(f"  Capture: {escape_text(str(result.capture_path))}")
+    lines.append(f"- **Capture:** {markdown_code(str(result.capture_path))}")
     if not result.capture_readable:
-        lines.append("  The capture could not be read, so no network traffic was checked.")
+        lines.append("- The capture could not be read, so no network traffic was checked.")
         return lines
     real_period = describe_real_capture_period(result)
     if result.capture_period is None:
         if real_period is None:
-            lines.append("  Capture period: not available, the capture holds no classified packets.")
+            lines.append("- **Capture period:** not available, the capture holds no classified packets.")
         else:
-            lines.append(f"  Capture period: {real_period}")
-            lines.append("  First and last recorded packet: none, the capture holds no classified packets.")
+            lines.append(f"- **Capture period:** {real_period}")
+            lines.append("- **First and last recorded packet:** none, the capture holds no classified packets.")
     else:
         first_packet, last_packet = result.capture_period
-        packet_times = f"{escape_text(first_packet)} to {escape_text(last_packet)}"
+        packet_times = f"{markdown_code(first_packet)} to {markdown_code(last_packet)}"
         if real_period is None:
-            lines.append("  Capture period: not known")
+            lines.append("- **Capture period:** not known")
             lines.append(
-                f"  Packet times: {packet_times}. These are the times of the first and last recorded packet. "
+                f"- **Packet times:** {packet_times}. These are the times of the first and last recorded packet. "
                 "The real length of the capture is not known."
             )
         else:
-            lines.append(f"  Capture period: {real_period}")
-            lines.append(f"  First and last recorded packet: {packet_times}")
-    lines.append(f"  DNS queries: {result.dns_query_count}")
-    lines.append(f"  Connection attempts: {result.connection_attempt_count}")
-    lines.append(f"  Capture lines that were not classified: {result.unclassified_capture_line_count}")
-    lines.append(f"  Names the box looked up ({len(result.queried_names)}):")
-    lines.extend(f"    {escape_text(name)}" for name in result.queried_names)
+            lines.append(f"- **Capture period:** {real_period}")
+            lines.append(f"- **First and last recorded packet:** {packet_times}")
+    lines.append(f"- **DNS queries:** {result.dns_query_count}")
+    lines.append(f"- **Connection attempts:** {result.connection_attempt_count}")
+    lines.append(f"- **Capture lines that were not classified:** {result.unclassified_capture_line_count}")
+    lines.extend(["", f"### Names the box looked up ({len(result.queried_names)})", ""])
+    lines.extend(f"- {markdown_code(name)}" for name in result.queried_names)
+    if not result.queried_names:
+        lines.append("None.")
     external_count = len(result.external_destinations)
-    lines.append(f"  Destinations the box used ({len(result.destinations)}, of which {external_count} external):")
+    lines.extend(
+        ["", f"### Destinations the box used ({len(result.destinations)}, of which {external_count} external)", ""]
+    )
     for destination in result.destinations:
         scope = "external" if destination in result.external_destinations else "local"
-        lines.append(f"    {escape_text(destination)} ({scope})")
-    lines.append(f"  Published rows that matched ({len(result.network_matches)}):")
+        lines.append(f"- {markdown_code(destination)} ({scope})")
+    if not result.destinations:
+        lines.append("None.")
+    lines.extend(["", f"### Published rows that matched ({len(result.network_matches)})", ""])
     for match in result.network_matches:
         observable = match.observable
-        lines.append(f"    {escape_text(observable.component)}: {escape_text(observable.value)}")
-        lines.append(f"      Context: {escape_text(observable.context)}")
+        lines.append(f"- {markdown_text(observable.component)}: {markdown_code(observable.value)}")
+        lines.append(f"  - **Context:** {markdown_text(observable.context)}")
+    if not result.network_matches:
+        lines.append("None.")
     return lines
 
 
 def format_unchecked_section(result: ScanResult) -> list[str]:
     require_scan_result(result)
-    lines = [f"Not checked ({len(result.unchecked_items)})"]
+    lines = [f"## Not checked ({len(result.unchecked_items)})", ""]
     if not result.unchecked_items:
-        lines.append("  None.")
+        lines.append("None.")
     for item in result.unchecked_items:
-        lines.append(f"  {escape_text(item.subject)}")
-        lines.append(f"    Cause: {escape_text(item.cause)}")
+        lines.append(f"- {markdown_code(item.subject)}")
+        lines.append(f"  - **Cause:** {markdown_code(item.cause)}")
     return lines
 
 
 def format_coverage_limits_section(result: ScanResult) -> list[str]:
     require_scan_result(result)
-    return ["Coverage limits"] + [f"  {escape_text(limit)}" for limit in result.coverage_limits]
+    return ["## Coverage limits", ""] + [f"- {markdown_text(limit)}" for limit in result.coverage_limits]
 
 
 def describe_network_coverage(result: ScanResult) -> str:
@@ -1032,7 +1066,7 @@ def describe_network_coverage(result: ScanResult) -> str:
             "A capture was checked but it holds no classified packets, so no period was covered. "
             "No network match is NOT evidence that the box is clean."
         )
-    first_packet, last_packet = (escape_text(time) for time in result.capture_period)
+    first_packet, last_packet = (markdown_code(time) for time in result.capture_period)
     real_period = describe_real_capture_period(result)
     if real_period is None:
         coverage = (
@@ -1060,11 +1094,17 @@ def format_conclusion_section(result: ScanResult) -> list[str]:
         conclusion = f"No finding, but {unchecked_count} item(s) were not checked, so the device is not cleared."
     else:
         conclusion = "No finding, and every check that was run completed."
-    return ["Conclusion", f"  {conclusion}", f"  {describe_network_coverage(result)}", f"  Exit status: {exit_status}"]
+    return [
+        "## Conclusion",
+        "",
+        f"- {conclusion}",
+        f"- {describe_network_coverage(result)}",
+        f"- **Exit status:** {exit_status}",
+    ]
 
 
 def format_report(result: ScanResult) -> str:
-    """Return the plain-text report: device, indicators, coverage, findings, network, unchecked, limits, conclusion."""
+    """Return the Markdown report: device, indicators, coverage, findings, network, unchecked, limits, conclusion."""
     require_scan_result(result)
     section_formatters = (
         format_device_section,
@@ -1076,4 +1116,5 @@ def format_report(result: ScanResult) -> str:
         format_coverage_limits_section,
         format_conclusion_section,
     )
-    return "\n\n".join("\n".join(formatter(result)) for formatter in section_formatters) + "\n"
+    sections = ["\n".join(formatter(result)) for formatter in section_formatters]
+    return "\n\n".join([REPORT_TITLE, *sections]) + "\n"

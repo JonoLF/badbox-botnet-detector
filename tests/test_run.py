@@ -1018,11 +1018,11 @@ class TestWriteReport:
         run.write_report("text", tmp_path, START_TIME)
         with pytest.raises(run.RunError, match="report"):
             run.write_report("again", tmp_path, START_TIME)
-        assert (tmp_path / "report-2026-11-15T09-30-05.txt").read_text() == "text"
+        assert (tmp_path / "report-2026-11-15T09-30-05.md").read_text() == "text"
 
     def test_correct_output(self, tmp_path: Path) -> None:
         path = run.write_report("the report\n", tmp_path, START_TIME)
-        assert path == tmp_path / "report-2026-11-15T09-30-05.txt"
+        assert path == tmp_path / "report-2026-11-15T09-30-05.md"
         assert path.read_text() == "the report\n"
 
 
@@ -1862,8 +1862,8 @@ class TestRunPartialCheck:
     ) -> None:
         status, output, _ = self.partial(DEVICE_ADDRESS, self.CAPTURE_FILE, capsys)
         assert status == 0
-        assert "Cause: no device address was given" not in output
-        assert "Cause: no capture was supplied" not in output
+        assert "no device address was given" not in output
+        assert "`no capture was supplied`" not in output
         assert fakes["scan_device"].call_args.args == (DEVICE_ADDRESS, fakes["load_indicators"].return_value, 0)
         assert fakes["add_network_check"].call_args.args[1] == self.CAPTURE_FILE
         self.assert_nothing_privileged_ran(fakes)
@@ -1874,7 +1874,7 @@ class TestRunPartialCheck:
         status, output, _ = self.partial(DEVICE_ADDRESS, None, capsys)
         assert status == 2
         assert "network indicators" in output
-        assert "Cause: no capture was supplied" in output
+        assert "`no capture was supplied`" in output
         fakes["add_network_check"].assert_not_called()
         self.assert_nothing_privileged_ran(fakes)
 
@@ -1884,7 +1884,7 @@ class TestRunPartialCheck:
         status, output, _ = self.partial(None, self.CAPTURE_FILE, capsys)
         assert status == 2
         assert "device checks" in output
-        assert "Cause: no device address was given" in output
+        assert "no device address was given" in output
         fakes["scan_device"].assert_not_called()
         assert fakes["add_network_check"].call_args.args[1] == self.CAPTURE_FILE
         self.assert_nothing_privileged_ran(fakes)

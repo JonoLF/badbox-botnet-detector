@@ -97,7 +97,7 @@ The full check is timed and ends by itself. You do not press Ctrl-C to end it. T
 5. When the box has an address, the program prints "The box has the address A. Starting the device checks." Accept the debugging prompt on the television when it appears. Until you accept it, the program tries the connection again every 10 seconds, for 10 minutes. If the connection fails for a different reason, or the 10 minutes end, the program prints the error at once, and the capture continues.
 6. The capture runs for the full period. The device checks run at the same time.
 7. When the period ends, the program waits for a device check that is already running. A box that never took an address becomes an item that was not checked.
-8. The program prints the report and writes it to `captures/report-<start time>.txt`. It prints each line of the script log that starts with `warning: firewall rules were missing`.
+8. The program prints the report and writes it to `captures/report-<start time>.md`. It prints each line of the script log that starts with `warning: firewall rules were missing`.
 9. The program closes its pipe to the script, prints "Ending the quarantine: the input of the script is closed. Waiting for its clean-up.", waits for the script to clean up, and exits.
 10. You unplug the box. To use the port normally again, you run `nmcli device connect NAME`. See "The state of the port afterwards".
 
@@ -121,7 +121,7 @@ The full check writes these files to the directory `captures/` in the root direc
 
 - `capture-<capture start time>.log` is the capture, as `tcpdump` wrote it.
 - `quarantine-<start time>.log` is the output of the quarantine script (standard output and standard error).
-- `report-<start time>.txt` is the report.
+- `report-<start time>.md` is the report, in Markdown.
 - `scan-data-<start time>.json` is the full result as JSON: each finding, each item that was not checked, the counts, the network results and the indicator set. It holds all the data of the report. The option `--report-from` makes the report again from this file.
 - `unreadable-paths-<start time>.txt` is the list of the paths that the partition sweep could not read without root. The program writes it only when there is such a path.
 
@@ -161,7 +161,7 @@ The waits in steps 3 and 4 check the script. If the script has ended, the thread
 
 **The abort signal.** The program has one abort signal (a `threading.Event`) for the device checks. The program sets it when the capture fails, when the run has an error of its own, and on Ctrl-C. The scan looks at the signal before it starts any `adb` work, before each APK file, before the OTA check and before the partition sweep. It does not stop an `adb` command that is already running. After it sets the signal, the program waits at most 10 seconds for the thread. If the thread does not stop, the program says so and continues. The device checks that were aborted keep the findings that they made before. The report lists the device checks as not checked.
 
-**How the report and the status come about.** When the capture ends, the main thread sets the stop flag. If the capture did not fail, it waits for the device thread without a time limit. Then it checks whether the script is still alive. If the script has ended, the program prints the end of the script log, and it marks the capture as not complete. The program builds the device result from the thread outcome. If the scan gave a result, the program uses it. If the scan failed or was aborted, the program makes a device result that has the item that was not checked. Then the program adds the network check (see "The report"), writes `captures/report-<start time>.txt`, prints the report, and prints the lines of the script log that start with `warning: firewall rules were missing`. After the script ends, the program reads the log again and prints the warning lines that came later.
+**How the report and the status come about.** When the capture ends, the main thread sets the stop flag. If the capture did not fail, it waits for the device thread without a time limit. Then it checks whether the script is still alive. If the script has ended, the program prints the end of the script log, and it marks the capture as not complete. The program builds the device result from the thread outcome. If the scan gave a result, the program uses it. If the scan failed or was aborted, the program makes a device result that has the item that was not checked. Then the program adds the network check (see "The report"), writes `captures/report-<start time>.md`, prints the report, and prints the lines of the script log that start with `warning: firewall rules were missing`. After the script ends, the program reads the log again and prints the warning lines that came later.
 
 The exit status is the status of the report (0, 1 or 2), with these exceptions. The status is 2 when no report exists, when the run stopped with an error, when the capture failed, when the script ended before the end of the run, and when the script ended with a status other than 0 (and you did not press Ctrl-C).
 
@@ -405,7 +405,11 @@ Any error in the data stops the program with status 2, before the quarantine sta
 
 ### The report
 
-The report is plain text. It has these sections, in this order:
+The report is a Markdown document. The program prints the same text on the terminal. The title is `# BADBOX botnet detector report`. Each section is a heading of level 2, and its values are list items.
+
+The box controls many strings of the report: names, paths, addresses and error messages. A Markdown renderer must not interpret them, because such a string could add a link, HTML, or an image that the renderer loads from the internet. Thus the program writes each of these strings as a code span, with more backticks than the string contains. In the prose of the Synthient data (descriptions and contexts), the program puts a backslash before each character that has a meaning in Markdown. Control characters become escape sequences, as before.
+
+The report has these sections, in this order:
 
 1. `Device`: the address, the model, the Android version and the build fingerprint. If the device checks did not run, these show `no address` or `not read`.
 2. `Indicator set`: the source file and the number of rows in each table.

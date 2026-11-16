@@ -454,11 +454,11 @@ def build_report(
 
 
 def write_report(report_text: str, captures_directory: Path, start_time: datetime) -> Path:
-    """Write the report to captures/report-<start time>.txt and return the path."""
+    """Write the report to captures/report-<start time>.md and return the path."""
     require_type("report_text", report_text, str)
     require_type("captures_directory", captures_directory, Path)
     require_type("start_time", start_time, datetime)
-    report_path = captures_directory / f"report-{start_time.strftime(capture.CAPTURE_FILE_TIME_FORMAT)}.txt"
+    report_path = captures_directory / f"report-{start_time.strftime(capture.CAPTURE_FILE_TIME_FORMAT)}.md"
     try:
         with open(report_path, "x") as report_file:
             report_file.write(report_text)

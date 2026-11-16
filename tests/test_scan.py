@@ -1342,6 +1342,45 @@ class TestEscapeText:
         assert escape_text("com.example app-1 é") == "com.example app-1 é"
 
 
+class TestMarkdownCode:
+    @pytest.mark.parametrize("value", NON_STRING_VALUES)
+    def test_non_string_raises_type_error(self, value: Any) -> None:
+        with pytest.raises(TypeError):
+            scan.markdown_code(value)
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        (
+            ("com.example", "`com.example`"),
+            ("", "(empty)"),
+            ("a`b", "``a`b``"),
+            ("a``b`c", "```a``b`c```"),
+            ("`edge", "`` `edge ``"),
+            (" padded", "`  padded `"),
+            ("line\nbreak", "`line\\nbreak`"),
+            ("![x](http://evil.example/a)", "`![x](http://evil.example/a)`"),
+            ("<img src=x>", "`<img src=x>`"),
+        ),
+    )
+    def test_the_text_is_one_code_span_that_no_backtick_in_it_can_close(self, text: str, expected: str) -> None:
+        assert scan.markdown_code(text) == expected
+
+
+class TestMarkdownText:
+    @pytest.mark.parametrize("value", NON_STRING_VALUES)
+    def test_non_string_raises_type_error(self, value: Any) -> None:
+        with pytest.raises(TypeError):
+            scan.markdown_text(value)
+
+    def test_prose_without_markdown_characters_is_unchanged(self) -> None:
+        assert scan.markdown_text("x.cpe device MQTT backdoor (v1.2).") == "x.cpe device MQTT backdoor (v1.2)."
+
+    def test_each_markdown_character_and_each_control_character_is_escaped(self) -> None:
+        assert scan.markdown_text("![a](b) <i> `c` *d* _e_ #f |g ~h &i; \n") == (
+            "\\!\\[a\\](b) \\<i\\> \\`c\\` \\*d\\* \\_e\\_ \\#f \\|g \\~h \\&i; \\\\n"
+        )
+
+
 class TestFormatReportArgument:
     @pytest.mark.parametrize(
         "formatter", SECTION_FORMATTERS, ids=[formatter.__name__ for formatter in SECTION_FORMATTERS]
@@ -1372,31 +1411,48 @@ class TestFormatReportInternalError:
         assert "\nException: fake" not in report
         assert "\nfake" not in report
 
+    def test_a_hostile_text_cannot_add_markdown_or_html_to_the_report(self) -> None:
+        attack = "![x](http://evil.example/a) <img src=x> `"
+        result = make_result(
+            device_model=attack,
+            findings=(Finding(FindingKind.FILE_HASH, attack, attack, attack),),
+            unchecked_items=(UncheckedItem(attack, attack),),
+            capture_path=Path("/c.log"),
+            queried_names=(attack,),
+        )
+        report = format_report(result)
+        outside_code_spans = report.replace(scan.markdown_code(attack), "")
+        assert report.count(scan.markdown_code(attack)) == 6
+        assert outside_code_spans.count(scan.markdown_text(attack)) == 1
+        assert "![x]" not in outside_code_spans
+        assert " <img" not in outside_code_spans
+
 
 class TestFormatReportOutput:
     def test_sections_appear_in_the_required_order(self) -> None:
         report = format_report(make_result())
         headings = [
-            "Device\n",
-            "Indicator set\n",
-            "Coverage of each check\n",
-            "Findings (0)\n",
-            "Network\n",
-            "Not checked (0)\n",
-            "Coverage limits\n",
-            "Conclusion\n",
+            "# BADBOX botnet detector report\n",
+            "## Device\n",
+            "## Indicator set\n",
+            "## Coverage of each check\n",
+            "## Findings (0)\n",
+            "## Network\n",
+            "## Not checked (0)\n",
+            "## Coverage limits\n",
+            "## Conclusion\n",
         ]
         positions = [report.index(heading) for heading in headings]
         assert positions == sorted(positions)
 
     def test_device_and_indicator_summary(self) -> None:
         report = format_report(make_result(device_model="Box 9", android_version="12", build_fingerprint="fp/1"))
-        for text in (SERIAL, "Box 9", "Android version: 12", "fp/1", "synthient_readme.md"):
+        for text in (SERIAL, "`Box 9`", "**Android version:** `12`", "`fp/1`", "synthient_readme.md"):
             assert text in report
-        assert "File observables: 4 rows" in report
-        assert "Certificate fingerprints: 3 rows" in report
-        assert "SDK identifiers: 1 rows" in report
-        assert "Network observables: 1 rows" in report
+        assert "**File observables:** 4 rows" in report
+        assert "**Certificate fingerprints:** 3 rows" in report
+        assert "**SDK identifiers:** 1 rows" in report
+        assert "**Network observables:** 1 rows" in report
 
     def test_coverage_counts(self) -> None:
         lines = format_coverage_section(
@@ -1410,14 +1466,16 @@ class TestFormatReportOutput:
                 ota_certificate_count=2,
             )
         )
-        assert lines[1:] == [
-            "  Installed packages: 5",
-            "  APK files listed, base and split: 6",
-            "  APK files checked completely: 4",
-            "  APK entries hashed: 300",
-            "  Files swept on the device: 900",
-            "  APK signer certificates compared: 6",
-            "  OTA certificates compared: 2",
+        assert lines == [
+            "## Coverage of each check",
+            "",
+            "- **Installed packages:** 5",
+            "- **APK files listed, base and split:** 6",
+            "- **APK files checked completely:** 4",
+            "- **APK entries hashed:** 300",
+            "- **Files swept on the device:** 900",
+            "- **APK signer certificates compared:** 6",
+            "- **OTA certificates compared:** 2",
         ]
 
     def test_findings_are_grouped_by_kind_and_package_name_is_labelled_weaker(self) -> None:
@@ -1430,18 +1488,22 @@ class TestFormatReportOutput:
             )
         )
         text = "\n".join(format_findings_section(result))
-        assert "Findings (4)" in text
-        assert "  file_hash (2)" in text
-        assert "  package_name (1)" in text
-        assert "  network (1)" in text
+        assert "## Findings (4)" in text
+        assert "### file_hash (2)" in text
+        assert "### package_name (1)" in text
+        assert "### network (1)" in text
         assert text.index("package_name (1)") < text.index("file_hash (2)")
         assert text.index("file_hash (2)") < text.index("network (1)")
         assert scan.PACKAGE_NAME_MATCH_LABEL in text
-        for expected in ("Location: file location", "Indicator value: " + "f" * 64, "Description: hash description"):
+        for expected in (
+            "- **Location:** `file location`",
+            "  - **Indicator value:** `" + "f" * 64 + "`",
+            "  - **Description:** hash description",
+        ):
             assert expected in text
 
     def test_no_findings_says_none(self) -> None:
-        assert format_findings_section(make_result()) == ["Findings (0)", "  None."]
+        assert format_findings_section(make_result()) == ["## Findings (0)", "", "None."]
 
     def test_label_is_absent_when_there_is_no_package_name_finding(self) -> None:
         result = make_result(findings=(Finding(FindingKind.FILE_HASH, "a", "b", "c"),))
@@ -1467,20 +1529,21 @@ class TestFormatReportOutput:
         )
         text = "\n".join(format_network_section(result))
         for expected in (
-            "Capture: /captures/box.txt",
-            "Capture period: not known",
-            "Packet times: 12:00:01 to 12:30:00",
+            "- **Capture:** `/captures/box.txt`",
+            "- **Capture period:** not known",
+            "- **Packet times:** `12:00:01` to `12:30:00`",
             "real length of the capture is not known",
-            "DNS queries: 7",
-            "Connection attempts: 3",
-            "were not classified: 2",
-            "    bad.example",
-            "    good.example",
-            "    1.2.3.4:443 (external)",
-            "    10.0.0.2:53 (local)",
+            "- **DNS queries:** 7",
+            "- **Connection attempts:** 3",
+            "were not classified:** 2",
+            "### Names the box looked up (2)",
+            "- `bad.example`",
+            "- `good.example`",
+            "- `1.2.3.4:443` (external)",
+            "- `10.0.0.2:53` (local)",
             "(2, of which 1 external)",
-            "Nexus: bad.example",
-            "Context: domain row",
+            "- Nexus: `bad.example`",
+            "  - **Context:** domain row",
         ):
             assert expected in text
 
@@ -1492,26 +1555,26 @@ class TestFormatReportOutput:
             capture_end_time=REAL_END,
         )
         text = "\n".join(format_network_section(result))
-        assert "Capture period: 2026-11-15 08:00:00+02:00 to 2026-11-15 10:00:00+02:00 (length 2:00:00)" in text
-        assert "First and last recorded packet: 12:00:01 to 12:30:00" in text
+        assert "**Capture period:** 2026-11-15 08:00:00+02:00 to 2026-11-15 10:00:00+02:00 (length 2:00:00)" in text
+        assert "**First and last recorded packet:** `12:00:01` to `12:30:00`" in text
         assert "is not known" not in text
 
     def test_network_section_with_a_real_period_and_no_packets(self) -> None:
         result = make_result(capture_path=Path("/c.txt"), capture_start_time=REAL_START, capture_end_time=REAL_END)
         text = "\n".join(format_network_section(result))
         assert "(length 2:00:00)" in text
-        assert "First and last recorded packet: none" in text
+        assert "**First and last recorded packet:** none" in text
 
     def test_network_section_with_an_empty_capture_has_no_period(self) -> None:
         text = "\n".join(format_network_section(make_result(capture_path=Path("/c.txt"))))
-        assert "Capture period: not available" in text
+        assert "**Capture period:** not available" in text
 
     def test_an_unreadable_capture_is_not_reported_as_an_empty_one(self) -> None:
         result = make_result(capture_path=Path("/c.txt"), capture_readable=False)
         network_text = "\n".join(format_network_section(result))
-        assert "Capture: /c.txt" in network_text
+        assert "**Capture:** `/c.txt`" in network_text
         assert "could not be read" in network_text
-        assert "DNS queries: 0" not in network_text
+        assert "DNS queries" not in network_text
         assert "holds no classified packets" not in network_text
         conclusion_text = "\n".join(format_conclusion_section(result))
         assert "could not be read" in conclusion_text
@@ -1526,9 +1589,9 @@ class TestFormatReportOutput:
     def test_unchecked_items_show_subject_and_cause(self) -> None:
         result = make_result(unchecked_items=(UncheckedItem("subject x", "cause y"),))
         text = "\n".join(format_unchecked_section(result))
-        assert "Not checked (1)" in text
-        assert "subject x" in text
-        assert "Cause: cause y" in text
+        assert "## Not checked (1)" in text
+        assert "- `subject x`" in text
+        assert "  - **Cause:** `cause y`" in text
         assert "None." in "\n".join(format_unchecked_section(make_result()))
 
     def test_coverage_limits_are_all_listed(self) -> None:
@@ -1542,7 +1605,7 @@ class TestFormatReportOutput:
         checked = "\n".join(
             format_conclusion_section(make_result(capture_path=Path("/c.log"), capture_period=("12:00:01", "14:00:00")))
         )
-        assert "packet times 12:00:01 to 14:00:00" in checked
+        assert "packet times `12:00:01` to `14:00:00`" in checked
         assert "real length of the capture is not known" in checked
         assert "No network match inside that period is NOT evidence that the box is clean" in checked
         assert "were not checked" not in checked
@@ -1557,7 +1620,7 @@ class TestFormatReportOutput:
             )
         )
         assert "capture period 2026-11-15 08:00:00+02:00 to 2026-11-15 10:00:00+02:00 (length 2:00:00)" in real
-        assert "first and last recorded packet were at 12:00:01 and 12:30:00" in real
+        assert "first and last recorded packet were at `12:00:01` and `12:30:00`" in real
         assert "No network match inside that period is NOT evidence that the box is clean" in real
         assert "is not known" not in real
         empty = "\n".join(format_conclusion_section(make_result(capture_path=Path("/c.log"))))
@@ -1592,4 +1655,4 @@ class TestFormatReportOutput:
     ) -> None:
         text = "\n".join(format_conclusion_section(result))
         assert expected_text in text
-        assert f"Exit status: {expected_status}" in text
+        assert f"**Exit status:** {expected_status}" in text
