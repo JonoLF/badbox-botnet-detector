@@ -9,15 +9,19 @@ started, nothing is captured and sudo is never called.
 
 import dataclasses
 import ipaddress
+import json
 import subprocess
 import sys
 import threading
 import time
+import types
+import typing
 from collections.abc import Callable
 from datetime import datetime
+from enum import Enum
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from tqdm import tqdm
@@ -426,8 +430,10 @@ def device_result_from(outcome: DeviceCheckOutcome, indicators: Indicators) -> s
     return unchecked_device_result(outcome.address, indicators, failure)
 
 
-def build_report(device_result: scan.ScanResult, capture_outcome: capture.CaptureResult | Exception) -> tuple[str, int]:
-    """Add the network check to the device result. Return the report text and its exit status.
+def build_report(
+    device_result: scan.ScanResult, capture_outcome: capture.CaptureResult | Exception
+) -> tuple[str, int, scan.ScanResult]:
+    """Add the network check to the device result. Return the report text, its exit status and the full result.
 
     A capture that failed becomes an item that was not checked.
     """
@@ -444,7 +450,7 @@ def build_report(device_result: scan.ScanResult, capture_outcome: capture.Captur
             capture_outcome.start_time,
             capture_outcome.end_time,
         )
-    return scan.format_report(result), scan.exit_status_for(result)
+    return scan.format_report(result), scan.exit_status_for(result), result
 
 
 def write_report(report_text: str, captures_directory: Path, start_time: datetime) -> Path:
@@ -459,6 +465,128 @@ def write_report(report_text: str, captures_directory: Path, start_time: datetim
     except OSError as error:
         raise RunError(f"cannot write the report file {report_path}: {error}") from error
     return report_path
+
+
+def scan_data_value(value: object) -> str | list[object]:
+    """Return the JSON form of a value of the scan result that json does not know."""
+    if isinstance(value, frozenset):
+        return sorted(value)
+    if isinstance(value, Enum):
+        return value.name
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, Path):
+        return str(value)
+    raise TypeError(f"cannot write a {type(value).__name__} to the scan data: {value!r}")
+
+
+def write_scan_data(result: scan.ScanResult, captures_directory: Path, start_time: datetime) -> Path:
+    """Write the full result as JSON to captures/scan-data-<start time>.json and return the path.
+
+    This is all that a report is made from, so read_scan_data can give the report again. json escapes every control
+    character, so the strings of the device are safe in the file.
+    """
+    require_type("result", result, scan.ScanResult)
+    require_type("captures_directory", captures_directory, Path)
+    require_type("start_time", start_time, datetime)
+    data_path = captures_directory / f"scan-data-{start_time.strftime(capture.CAPTURE_FILE_TIME_FORMAT)}.json"
+    try:
+        with open(data_path, "x") as data_file:
+            json.dump(dataclasses.asdict(result), data_file, default=scan_data_value, indent=1)
+    except OSError as error:
+        raise RunError(f"cannot write the scan data file {data_path}: {error}") from error
+    return data_path
+
+
+def scan_data_object(expected_type: Any, value: object, where: str) -> Any:
+    """Return a value that json read as an object of expected_type. A value of another shape is a ValueError.
+
+    This is the reverse of dataclasses.asdict with scan_data_value. where names the value in the error.
+    """
+    origin = typing.get_origin(expected_type)
+    arguments = typing.get_args(expected_type)
+    if origin in (types.UnionType, typing.Union):
+        if value is None and type(None) in arguments:
+            return None
+        (inner_type,) = [argument for argument in arguments if argument is not type(None)]
+        return scan_data_object(inner_type, value, where)
+    if origin in (tuple, frozenset):
+        if not isinstance(value, list):
+            raise ValueError(f"{where}: expected a list, got {type(value).__name__}")
+        if origin is tuple and not (len(arguments) == 2 and arguments[1] is Ellipsis):
+            if len(value) != len(arguments):
+                raise ValueError(f"{where}: expected {len(arguments)} items, got {len(value)}")
+            return tuple(
+                scan_data_object(item_type, item, f"{where}[{index}]")
+                for index, (item_type, item) in enumerate(zip(arguments, value, strict=True))
+            )
+        return origin(scan_data_object(arguments[0], item, f"{where}[{index}]") for index, item in enumerate(value))
+    if dataclasses.is_dataclass(expected_type):
+        field_types = typing.get_type_hints(expected_type)
+        if not isinstance(value, dict) or set(value) != set(field_types):
+            raise ValueError(f"{where}: expected an object with the fields {', '.join(sorted(field_types))}")
+        return expected_type(
+            **{
+                name: scan_data_object(field_type, value[name], f"{where}.{name}")
+                for name, field_type in field_types.items()
+            }
+        )
+    if issubclass(expected_type, Enum):
+        if not isinstance(value, str) or value not in expected_type.__members__:
+            raise ValueError(f"{where}: expected one of {', '.join(expected_type.__members__)}")
+        return expected_type[value]
+    if expected_type in (datetime, Path):
+        if not isinstance(value, str):
+            raise ValueError(f"{where}: expected a string, got {type(value).__name__}")
+        try:
+            return datetime.fromisoformat(value) if expected_type is datetime else Path(value)
+        except ValueError as error:
+            raise ValueError(f"{where}: {error}") from error
+    # type() and not isinstance(), because json gives a bool where an int is expected, and bool is an int.
+    if type(value) is not expected_type:
+        raise ValueError(f"{where}: expected {expected_type.__name__}, got {type(value).__name__}")
+    return value
+
+
+def read_scan_data(data_path: Path) -> scan.ScanResult:
+    """Read a scan data file that write_scan_data wrote, and return its result."""
+    require_type("data_path", data_path, Path)
+    try:
+        with open(data_path) as data_file:
+            data = json.load(data_file)
+    except (OSError, ValueError) as error:
+        raise RunError(f"cannot read the scan data file {data_path}: {error}") from error
+    try:
+        return scan_data_object(scan.ScanResult, data, "result")
+    except ValueError as error:
+        raise RunError(f"the scan data file {data_path} is not valid at {error}") from error
+
+
+def run_report_from(data_path: Path) -> int:
+    """Print the report of a saved scan data file and return its exit status. Nothing is isolated or scanned."""
+    result = read_scan_data(data_path)
+    print(scan.format_report(result))
+    return scan.exit_status_for(result)
+
+
+def write_unreadable_paths(problems: tuple[str, ...], captures_directory: Path, start_time: datetime) -> Path | None:
+    """Write the sweep lines of the paths that need root to captures/unreadable-paths-<start time>.txt.
+
+    Return the path, or None when there is no line to write. The lines come from the device, so they are escaped.
+    """
+    if not isinstance(problems, tuple) or not all(isinstance(problem, str) for problem in problems):
+        raise TypeError(f"problems must be a tuple of str, got {type(problems).__name__}: {problems!r}")
+    require_type("captures_directory", captures_directory, Path)
+    require_type("start_time", start_time, datetime)
+    if not problems:
+        return None
+    list_path = captures_directory / f"unreadable-paths-{start_time.strftime(capture.CAPTURE_FILE_TIME_FORMAT)}.txt"
+    try:
+        with open(list_path, "x") as list_file:
+            list_file.writelines(f"{scan.escape_text(problem)}\n" for problem in problems)
+    except OSError as error:
+        raise RunError(f"cannot write the file of unreadable paths {list_path}: {error}") from error
+    return list_path
 
 
 def firewall_warning_lines(log_path: Path) -> list[str]:
@@ -656,12 +784,19 @@ def run_with_quarantine(
                 if isinstance(capture_outcome, capture.CaptureResult):
                     # The port was not isolated for the whole capture, so the network check is only partial.
                     capture_outcome = dataclasses.replace(capture_outcome, completed_full_period=False)
-            report_text, report_status = build_report(device_result, capture_outcome)
+            report_text, report_status, full_result = build_report(device_result, capture_outcome)
             try:
                 report_path = write_report(report_text, CAPTURES_DIRECTORY, start_time)
             finally:
                 print(report_text)
             print(f"The report is also in {report_path}.")
+            unreadable_paths_path = write_unreadable_paths(
+                device_result.unreadable_sweep_problems, CAPTURES_DIRECTORY, start_time
+            )
+            if unreadable_paths_path is not None:
+                print(f"The paths that the sweep could not read without root are in {unreadable_paths_path}.")
+            scan_data_path = write_scan_data(full_result, CAPTURES_DIRECTORY, start_time)
+            print(f"The data of the report is in {scan_data_path}. --report-from makes the report from it again.")
             for warning_line in firewall_warning_lines(log_path):
                 print(warning_line)
                 printed_warning_count += 1
@@ -801,6 +936,14 @@ def run_from_command_line(
             help="Run only the network check, on a saved capture file as tcpdump wrote it.",
         ),
     ] = None,
+    report_from: Annotated[
+        Path | None,
+        typer.Option(
+            "--report-from",
+            metavar="PATH",
+            help="Print the report again from a scan-data file of an earlier full run. Nothing else runs.",
+        ),
+    ] = None,
     version_requested: Annotated[
         bool, typer.Option("--version", callback=print_version, is_eager=True, help="Show the version and exit.")
     ] = False,
@@ -811,9 +954,13 @@ def run_from_command_line(
         context.fail(
             "--interface and --hours apply to the full run, so not with --only-device-checks or --only-network-check"
         )
+    if report_from is not None and (is_partial_run or interface is not None or hours is not None):
+        context.fail("--report-from only prints a saved report, so not with any other option")
     period_hours = capture.DEFAULT_PERIOD_HOURS if hours is None else hours
     # typer turns KeyboardInterrupt into exit status 130 and an EOFError into 1, so both are handled here.
     try:
+        if report_from is not None:
+            return run_report_from(report_from)
         return run_command(interface, period_hours, device, capture_file)
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)

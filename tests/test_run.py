@@ -1,5 +1,6 @@
 import dataclasses
 import errno
+import json
 import re
 import runpy
 import subprocess
@@ -15,10 +16,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 import typer
 
-from badbox_botnet_detector import run
+from badbox_botnet_detector import run, scan
 from badbox_botnet_detector.adb import AdbError
 from badbox_botnet_detector.capture import CaptureError, CaptureResult
 from badbox_botnet_detector.indicators import Indicators
+from badbox_botnet_detector.network import NetworkMatch, NetworkObservation, ObservationKind
 from badbox_botnet_detector.scan import Finding, FindingKind, ScanAbortedError, ScanResult, UncheckedItem
 from tests.test_scan import make_result
 
@@ -32,6 +34,9 @@ INTERFACE = "eno1"
 BOX_ADDRESS = "192.168.77.14"
 LEASE_LINE = f"1763200000 aa:bb:cc:dd:ee:ff {BOX_ADDRESS} box 01:aa:bb:cc:dd:ee:ff\n"
 DEVICE_ADDRESS = f"{BOX_ADDRESS}:5555"
+UNREADABLE_PROBLEMS = ("find: '/vendor/a': Permission denied",)
+DEVICE_RESULT = make_result(unreadable_sweep_problems=UNREADABLE_PROBLEMS)
+FINAL_RESULT = make_result(dns_query_count=7)
 NOT_A_PATH: tuple[Any, ...] = (None, 1, "text", b"bytes")
 NOT_A_STRING: tuple[Any, ...] = (None, 1, b"eno1", ["eno1"])
 
@@ -932,7 +937,7 @@ class TestBuildReport:
             patch(f"{MODULE}.scan.exit_status_for", return_value=1),
         ):
             capture_result = make_capture_result(Path("."), completed)
-            assert run.build_report(DEVICE_RESULT, capture_result) == ("the report", 1)
+            assert run.build_report(DEVICE_RESULT, capture_result) == ("the report", 1, "result")
         fake_add.assert_called_once_with(
             DEVICE_RESULT,
             capture_result.capture_path,
@@ -952,7 +957,9 @@ class TestBuildReportFailedHalves:
             patch(f"{MODULE}.scan.exit_status_for", return_value=2),
             patch(f"{MODULE}.scan.add_network_check") as fake_add,
         ):
-            assert run.build_report(device_result, CaptureError("tcpdump failed")) == ("the report", 2)
+            report_text, status, result = run.build_report(device_result, CaptureError("tcpdump failed"))
+        assert (report_text, status) == ("the report", 2)
+        assert result is fake_format.call_args.args[0]
         fake_add.assert_not_called()
         assert fake_format.call_args.args[0].unchecked_items == (
             UncheckedItem("network capture", "the capture failed: tcpdump failed"),
@@ -970,7 +977,7 @@ class TestBuildReportFailedHalves:
             patch(f"{MODULE}.scan.format_report", return_value="the report"),
             patch(f"{MODULE}.scan.exit_status_for", return_value=2),
         ):
-            assert run.build_report(failed_result, capture_result) == ("the report", 2)
+            assert run.build_report(failed_result, capture_result) == ("the report", 2, "result")
         fake_add.assert_called_once_with(
             failed_result, capture_result.capture_path, True, capture_result.start_time, capture_result.end_time
         )
@@ -1261,13 +1268,17 @@ class TestRunWithQuarantine:
                 "device_result_from",
                 "build_report",
                 "write_report",
+                "write_unreadable_paths",
+                "write_scan_data",
                 "firewall_warning_lines",
                 "end_quarantine",
                 "capture.capture_traffic",
             )
         }
-        fake_functions["device_result_from"].return_value = "device result"
-        fake_functions["build_report"].return_value = ("THE REPORT", 1)
+        fake_functions["write_unreadable_paths"].return_value = Path("unreadable.txt")
+        fake_functions["write_scan_data"].return_value = Path("scan-data.json")
+        fake_functions["device_result_from"].return_value = DEVICE_RESULT
+        fake_functions["build_report"].return_value = ("THE REPORT", 1, FINAL_RESULT)
         fake_functions["write_report"].return_value = Path("report.txt")
         fake_functions["firewall_warning_lines"].return_value = []
         fake_functions["end_quarantine"].return_value = 0
@@ -1338,7 +1349,11 @@ class TestRunWithQuarantine:
             2,
             on_started=fake_thread_class.call_args.kwargs["args"][6].set,
         )
-        assert fakes["build_report"].call_args.args == ("device result", capture_result)
+        assert fakes["build_report"].call_args.args == (DEVICE_RESULT, capture_result)
+        assert fakes["write_unreadable_paths"].call_args.args[:2] == (UNREADABLE_PROBLEMS, run.CAPTURES_DIRECTORY)
+        assert "unreadable.txt" in output
+        assert fakes["write_scan_data"].call_args.args[:2] == (FINAL_RESULT, run.CAPTURES_DIRECTORY)
+        assert "scan-data.json" in output
         assert run.SCAN_BAR_POSITION != run.CAPTURE_BAR_POSITION
 
     def test_the_steps_run_in_order(
@@ -1390,7 +1405,7 @@ class TestRunWithQuarantine:
     def test_a_clean_report_status_is_kept(
         self, fakes: dict[str, MagicMock], run_it: Callable[..., tuple[int, str, str]]
     ) -> None:
-        fakes["build_report"].return_value = ("THE REPORT", 0)
+        fakes["build_report"].return_value = ("THE REPORT", 0, FINAL_RESULT)
         assert run_it()[0] == 0
 
     def test_the_firewall_warnings_are_printed_after_the_report(
@@ -1968,3 +1983,196 @@ class TestMain:
         assert code == 2
         fake_partial.assert_not_called()
         fake_sudo.assert_not_called()
+
+
+class TestWriteScanData:
+    @pytest.mark.parametrize("value", (None, "result", {"findings": []}))
+    def test_rejects_an_incorrect_result(self, value: object, tmp_path: Path) -> None:
+        with pytest.raises(TypeError):
+            run.write_scan_data(value, tmp_path, START_TIME)  # ty: ignore[invalid-argument-type]
+
+    def test_gives_a_run_error_when_the_file_cannot_be_written(self, tmp_path: Path) -> None:
+        with pytest.raises(run.RunError, match="cannot write"):
+            run.write_scan_data(DEVICE_RESULT, tmp_path / "missing", START_TIME)
+
+    def test_writes_every_field_of_the_result_as_json(self, tmp_path: Path) -> None:
+        finding = Finding(FindingKind.PACKAGE_NAME, "package bad\x1b[2J", "com.bad", "a description")
+        result = make_result(
+            findings=(finding,),
+            unchecked_items=(UncheckedItem("an apk", "no pull"),),
+            capture_path=Path("/c/box.log"),
+            capture_start_time=START_TIME,
+        )
+        path = run.write_scan_data(result, tmp_path, START_TIME)
+        assert path == tmp_path / "scan-data-2026-11-15T09-30-05.json"
+        text = path.read_text()
+        assert "\x1b" not in text
+        data = json.loads(text)
+        assert set(data) == {field.name for field in dataclasses.fields(result)}
+        assert data["findings"] == [
+            {
+                "kind": "PACKAGE_NAME",
+                "location": "package bad\x1b[2J",
+                "indicator_value": "com.bad",
+                "description": "a description",
+            }
+        ]
+        assert data["unchecked_items"] == [{"subject": "an apk", "cause": "no pull"}]
+        assert data["capture_path"] == "/c/box.log"
+        assert data["capture_start_time"] == START_TIME.isoformat()
+        assert data["unreadable_sweep_problems"] == []
+        assert data["indicators"]["package_names"] == sorted(result.indicators.package_names)
+
+    def test_a_value_of_an_unknown_type_is_a_type_error(self) -> None:
+        with pytest.raises(TypeError, match="cannot write a bytes"):
+            run.scan_data_value(b"raw")
+
+
+def rich_result() -> ScanResult:
+    """A result with a finding, an unchecked item, a network match and every optional field set."""
+    observable = make_result().indicators.network_observables[0]
+    observation = NetworkObservation(
+        next(iter(ObservationKind)), "2026-11-15 09:31:00", "192.168.77.14", "1.2.3.4", 53, "c2.example", "A"
+    )
+    return make_result(
+        findings=(Finding(FindingKind.PACKAGE_NAME, "package bad\x1b[2J", "com.bad", "a description"),),
+        unchecked_items=(UncheckedItem("an apk", "no pull"),),
+        capture_path=Path("/c/box.log"),
+        capture_period=("start", "end"),
+        capture_start_time=START_TIME,
+        capture_end_time=START_TIME + timedelta(hours=2),
+        network_matches=(NetworkMatch(observation, observable),),
+        unreadable_sweep_problems=UNREADABLE_PROBLEMS,
+    )
+
+
+class TestReadScanData:
+    def test_rejects_a_path_of_the_wrong_type(self) -> None:
+        with pytest.raises(TypeError):
+            run.read_scan_data("scan-data.json")  # ty: ignore[invalid-argument-type]
+
+    def test_a_file_that_does_not_exist_is_a_run_error(self, tmp_path: Path) -> None:
+        with pytest.raises(run.RunError, match="cannot read the scan data file"):
+            run.read_scan_data(tmp_path / "missing.json")
+
+    def test_a_file_that_is_not_json_is_a_run_error(self, tmp_path: Path) -> None:
+        path = tmp_path / "data.json"
+        path.write_text("{not json")
+        with pytest.raises(run.RunError, match="cannot read the scan data file"):
+            run.read_scan_data(path)
+
+    @pytest.mark.parametrize(
+        ("field", "value", "problem"),
+        (
+            ("package_count", "7", "package_count"),
+            ("package_count", True, "package_count"),
+            ("findings", {}, "findings"),
+            ("findings", [{"kind": "NO_SUCH_KIND", "location": "", "indicator_value": "", "description": ""}], "kind"),
+            ("findings", [{"kind": "PACKAGE_NAME"}], "findings"),
+            ("capture_period", ["only one"], "capture_period"),
+            ("capture_start_time", "not a time", "capture_start_time"),
+            ("capture_path", 5, "capture_path"),
+            ("indicators", None, "indicators"),
+        ),
+    )
+    def test_a_value_of_the_wrong_shape_is_a_run_error_that_names_the_field(
+        self, field: str, value: object, problem: str, tmp_path: Path
+    ) -> None:
+        path = run.write_scan_data(rich_result(), tmp_path, START_TIME)
+        data = json.loads(path.read_text())
+        data[field] = value
+        path.write_text(json.dumps(data))
+        with pytest.raises(run.RunError, match=f"not valid at .*{problem}"):
+            run.read_scan_data(path)
+
+    @pytest.mark.parametrize("change", ("missing", "extra", "list"))
+    def test_a_file_with_other_fields_is_a_run_error(self, change: str, tmp_path: Path) -> None:
+        path = run.write_scan_data(rich_result(), tmp_path, START_TIME)
+        data = json.loads(path.read_text())
+        if change == "missing":
+            del data["findings"]
+        elif change == "extra":
+            data["surprise"] = 1
+        else:
+            data = [data]
+        path.write_text(json.dumps(data))
+        with pytest.raises(run.RunError, match="not valid at"):
+            run.read_scan_data(path)
+
+    @pytest.mark.parametrize("result", (make_result(), rich_result()), ids=("plain", "rich"))
+    def test_gives_back_the_result_that_was_written(self, result: ScanResult, tmp_path: Path) -> None:
+        path = run.write_scan_data(result, tmp_path, START_TIME)
+        assert run.read_scan_data(path) == result
+
+
+class TestRunReportFrom:
+    def test_a_file_that_cannot_be_read_is_a_run_error(self, tmp_path: Path) -> None:
+        with pytest.raises(run.RunError):
+            run.run_report_from(tmp_path / "missing.json")
+
+    def test_prints_the_same_report_and_gives_the_same_status_as_the_result(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        result = rich_result()
+        path = run.write_scan_data(result, tmp_path, START_TIME)
+        status = run.run_report_from(path)
+        assert capsys.readouterr().out == scan.format_report(result) + "\n"
+        assert status == scan.exit_status_for(result) == 1
+
+
+class TestReportFromOption:
+    @pytest.mark.parametrize(
+        "other",
+        (
+            ["--interface", "eno1"],
+            ["--hours", "2"],
+            ["--only-device-checks", DEVICE_ADDRESS],
+            ["--only-network-check", "c"],
+        ),
+        ids=repr,
+    )
+    def test_with_another_option_is_a_usage_error(
+        self, other: list[str], command_fakes: dict[str, MagicMock], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, _, errors = run_main(["--report-from", "data.json", *other], capsys)
+        assert code == 2
+        assert "--report-from" in errors
+        assert_nothing_started(command_fakes)
+
+    def test_a_file_that_does_not_exist_gives_status_two(
+        self, command_fakes: dict[str, MagicMock], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, _, errors = run_main(["--report-from", str(tmp_path / "missing.json")], capsys)
+        assert code == 2
+        assert "cannot read the scan data file" in errors
+        assert_nothing_started(command_fakes)
+
+    def test_prints_the_report_of_the_file_and_starts_nothing(
+        self, command_fakes: dict[str, MagicMock], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        result = rich_result()
+        path = run.write_scan_data(result, tmp_path, START_TIME)
+        code, output, _ = run_main(["--report-from", str(path)], capsys)
+        assert code == 1
+        assert scan.format_report(result) in output
+        assert_nothing_started(command_fakes)
+
+
+class TestWriteUnreadablePaths:
+    @pytest.mark.parametrize("value", (None, "a line", ["a line"], (5,)))
+    def test_rejects_incorrect_problems(self, value: object, tmp_path: Path) -> None:
+        with pytest.raises(TypeError):
+            run.write_unreadable_paths(value, tmp_path, START_TIME)  # ty: ignore[invalid-argument-type]
+
+    def test_gives_a_run_error_when_the_file_cannot_be_written(self, tmp_path: Path) -> None:
+        with pytest.raises(run.RunError, match="cannot write"):
+            run.write_unreadable_paths(("a line",), tmp_path / "missing", START_TIME)
+
+    def test_writes_nothing_when_there_are_no_problems(self, tmp_path: Path) -> None:
+        assert run.write_unreadable_paths((), tmp_path, START_TIME) is None
+        assert list(tmp_path.iterdir()) == []
+
+    def test_writes_one_escaped_line_for_each_problem(self, tmp_path: Path) -> None:
+        path = run.write_unreadable_paths(("find: '/a': Permission denied", "bad\x1b[2Jname"), tmp_path, START_TIME)
+        assert path == tmp_path / "unreadable-paths-2026-11-15T09-30-05.txt"
+        assert path.read_text() == "find: '/a': Permission denied\nbad\\x1b[2Jname\n"

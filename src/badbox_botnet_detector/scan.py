@@ -59,6 +59,8 @@ OTA_ENTRY_MAXIMUM_BYTES = 1024 * 1024
 # Each connect attempt can show the prompt again, so the interval leaves time to accept it.
 AUTHORISATION_RETRY_INTERVAL_SECONDS = 10.0
 AUTHORISATION_WAIT_LIMIT_SECONDS = 600.0
+PERMISSION_DENIED_SUFFIX = "Permission denied"
+PERMISSION_DENIED_EXAMPLE_COUNT = 5
 PEM_CERTIFICATE_BLOCK_PATTERN = re.compile(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.DOTALL)
 
 
@@ -161,6 +163,7 @@ class ScanResult:
     capture_start_time: datetime | None = None
     capture_end_time: datetime | None = None
     apk_listed_file_count: int = 0
+    unreadable_sweep_problems: tuple[str, ...] = ()
 
 
 def require_serial(serial: object) -> None:
@@ -253,6 +256,7 @@ def check_installed_packages(package_apk_paths: dict[str, list[str]], indicators
     for package_name in sorted(package_apk_paths):
         if package_name not in indicators.package_names:
             continue
+        # Many published rows share one description, so each description appears one time.
         descriptions = "; ".join(
             dict.fromkeys(
                 observable.description
@@ -262,7 +266,6 @@ def check_installed_packages(package_apk_paths: dict[str, list[str]], indicators
         )
         apk_paths_text = ", ".join(package_apk_paths[package_name]) or "no APK path could be read"
         findings.append(
-        # Many published rows share one description, so each description appears one time.
             Finding(
                 FindingKind.PACKAGE_NAME,
                 f"package {package_name} at {apk_paths_text}",
@@ -549,10 +552,12 @@ def check_ota_certificates(
     return findings, unchecked_items, certificate_count
 
 
-def check_device_file_hashes(serial: str, indicators: Indicators) -> tuple[list[Finding], list[UncheckedItem], int]:
+def check_device_file_hashes(
+    serial: str, indicators: Indicators
+) -> tuple[list[Finding], list[UncheckedItem], int, list[str]]:
     """Hash the files of the system partitions on the device and compare them with the published hashes.
 
-    Return (findings, unchecked items, files hashed).
+    Return (findings, unchecked items, files hashed, problem lines of the paths that need root).
     """
     require_serial(serial)
     require_indicators(indicators)
@@ -560,17 +565,33 @@ def check_device_file_hashes(serial: str, indicators: Indicators) -> tuple[list[
     sweep_subject = f"sweep of {', '.join(adb.SWEEP_DIRECTORIES)}"
     try:
         if not adb.device_has_command(serial, HASH_COMMAND_NAME):
-            return [], [UncheckedItem(sweep_subject, f"{HASH_COMMAND_NAME} is not available on the device")], 0
+            return [], [UncheckedItem(sweep_subject, f"{HASH_COMMAND_NAME} is not available on the device")], 0, []
         hashes_with_paths, problems = adb.hash_device_files(serial, adb.SWEEP_DIRECTORIES)
     except adb.AdbError as error:
-        return [], [UncheckedItem(sweep_subject, f"the sweep failed: {error}")], 0
+        return [], [UncheckedItem(sweep_subject, f"the sweep failed: {error}")], 0, []
 
     observables_by_hash = index_file_observables_by_hash(indicators)
     findings: list[Finding] = []
     for sha256, device_path in hashes_with_paths:
         findings.extend(file_hash_findings(FindingKind.FILE_HASH, device_path, sha256, observables_by_hash))
-    unchecked_items = [UncheckedItem(sweep_subject, f"problem during the sweep: {problem}") for problem in problems]
-    return findings, unchecked_items, len(hashes_with_paths)
+    # adb has no root on most boxes, so hundreds of paths can be denied: they become one item, not one item each.
+    denied_problems = [problem for problem in problems if problem.endswith(PERMISSION_DENIED_SUFFIX)]
+    unchecked_items = [
+        UncheckedItem(sweep_subject, f"problem during the sweep: {problem}")
+        for problem in problems
+        if not problem.endswith(PERMISSION_DENIED_SUFFIX)
+    ]
+    if denied_problems:
+        examples = " | ".join(denied_problems[:PERMISSION_DENIED_EXAMPLE_COUNT])
+        unchecked_items.append(
+            UncheckedItem(
+                sweep_subject,
+                f"{len(denied_problems)} paths could not be read without root (permission denied). "
+                f"The first {min(len(denied_problems), PERMISSION_DENIED_EXAMPLE_COUNT)}: {examples}. "
+                "A full run writes all of them to the unreadable-paths file next to the report.",
+            )
+        )
+    return findings, unchecked_items, len(hashes_with_paths), denied_problems
 
 
 def check_network_capture(
@@ -711,7 +732,9 @@ def scan_device(
 
         raise_if_aborted(abort_signal)
         progress_bar.set_postfix_str("partition sweep")
-        sweep_findings, sweep_unchecked_items, swept_file_count = check_device_file_hashes(serial, indicators)
+        sweep_findings, sweep_unchecked_items, swept_file_count, unreadable_sweep_problems = check_device_file_hashes(
+            serial, indicators
+        )
         progress_bar.update(1)
     except ScanAbortedError as error:
         error.findings = tuple(findings)
@@ -732,6 +755,7 @@ def scan_device(
         apk_listed_file_count=len(apk_files),
         apk_entry_count=apk_entry_count,
         swept_file_count=swept_file_count,
+        unreadable_sweep_problems=tuple(unreadable_sweep_problems),
         signer_certificate_count=signer_certificate_count,
         ota_certificate_count=ota_certificate_count,
         findings=tuple(findings),

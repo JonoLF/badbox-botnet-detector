@@ -719,7 +719,7 @@ class TestCheckDeviceFileHashes:
             mock.patch.object(scan.adb, "device_has_command", return_value=False),
             mock.patch.object(scan.adb, "hash_device_files") as hash_device_files,
         ):
-            findings, unchecked_items, swept_file_count = check_device_file_hashes(SERIAL, INDICATORS)
+            findings, unchecked_items, swept_file_count, _ = check_device_file_hashes(SERIAL, INDICATORS)
         hash_device_files.assert_not_called()
         assert (findings, swept_file_count) == ([], 0)
         assert len(unchecked_items) == 1
@@ -727,13 +727,13 @@ class TestCheckDeviceFileHashes:
 
     def test_adb_failure_on_the_command_check_or_the_sweep_is_unchecked(self) -> None:
         with mock.patch.object(scan.adb, "device_has_command", side_effect=AdbError("offline")):
-            _, unchecked_items, _ = check_device_file_hashes(SERIAL, INDICATORS)
+            _, unchecked_items, _, _ = check_device_file_hashes(SERIAL, INDICATORS)
         assert "offline" in unchecked_items[0].cause
         with (
             mock.patch.object(scan.adb, "device_has_command", return_value=True),
             mock.patch.object(scan.adb, "hash_device_files", side_effect=AdbError("sweep died")),
         ):
-            _, unchecked_items, swept_file_count = check_device_file_hashes(SERIAL, INDICATORS)
+            _, unchecked_items, swept_file_count, _ = check_device_file_hashes(SERIAL, INDICATORS)
         assert "sweep died" in unchecked_items[0].cause
         assert swept_file_count == 0
 
@@ -745,7 +745,7 @@ class TestCheckDeviceFileHashes:
                 scan.adb, "hash_device_files", return_value=(hashes_with_paths, ["find: /vendor/x: denied"])
             ) as hash_device_files,
         ):
-            findings, unchecked_items, swept_file_count = check_device_file_hashes(SERIAL, INDICATORS)
+            findings, unchecked_items, swept_file_count, _ = check_device_file_hashes(SERIAL, INDICATORS)
         hash_device_files.assert_called_once_with(SERIAL, scan.adb.SWEEP_DIRECTORIES)
         assert swept_file_count == 2
         assert len(findings) == 1
@@ -753,6 +753,23 @@ class TestCheckDeviceFileHashes:
         assert "swept file" in findings[0].description
         assert len(unchecked_items) == 1
         assert "find: /vendor/x: denied" in unchecked_items[0].cause
+
+    def test_paths_that_need_root_are_one_unchecked_item_with_a_count_and_examples(self) -> None:
+        denied = [f"find: '/vendor/file{number}': Permission denied" for number in range(7)]
+        problems = [denied[0], "find: /odm/x: No such file or directory", *denied[1:]]
+        with (
+            mock.patch.object(scan.adb, "device_has_command", return_value=True),
+            mock.patch.object(scan.adb, "hash_device_files", return_value=([], problems)),
+        ):
+            _, unchecked_items, _, unreadable_problems = check_device_file_hashes(SERIAL, INDICATORS)
+        assert unreadable_problems == denied
+        assert "unreadable-paths" in unchecked_items[1].cause
+        assert len(unchecked_items) == 2
+        assert "No such file or directory" in unchecked_items[0].cause
+        assert "7 paths" in unchecked_items[1].cause
+        assert "root" in unchecked_items[1].cause
+        assert "/vendor/file0" in unchecked_items[1].cause
+        assert "/vendor/file6" not in unchecked_items[1].cause
 
 
 class TestCheckNetworkCapture:
@@ -874,7 +891,7 @@ class TestScanDevice:
             ),
             mock.patch.object(scan, "check_apk", side_effect=fake_check_apk),
             mock.patch.object(scan, "check_ota_certificates", return_value=([], [], 0)),
-            mock.patch.object(scan, "check_device_file_hashes", return_value=([], [], 0)),
+            mock.patch.object(scan, "check_device_file_hashes", return_value=([], [], 0, [])),
             mock.patch.object(scan, "tqdm") as fake_tqdm,
         ):
             result = scan_device(SERIAL, INDICATORS, 0)
@@ -910,7 +927,7 @@ class TestScanDevice:
             mock.patch.object(scan.adb, "list_package_apk_paths", return_value=(package_apk_paths, package_problems)),
             mock.patch.object(scan, "check_apk", side_effect=fake_check_apk),
             mock.patch.object(scan, "check_ota_certificates", return_value=([], [], 1)),
-            mock.patch.object(scan, "check_device_file_hashes", return_value=([], [], 7)),
+            mock.patch.object(scan, "check_device_file_hashes", return_value=([], [], 7, [])),
             mock.patch.object(scan, "check_network_capture") as check_network,
             mock.patch.object(scan, "tqdm") as fake_tqdm,
         ):
@@ -1072,7 +1089,9 @@ class TestScanDeviceAbort:
             ),
             "check_apk": mock.patch.object(scan, "check_apk", side_effect=fake_check_apk),
             "check_ota_certificates": mock.patch.object(scan, "check_ota_certificates", side_effect=fake_check_ota),
-            "check_device_file_hashes": mock.patch.object(scan, "check_device_file_hashes", return_value=([], [], 3)),
+            "check_device_file_hashes": mock.patch.object(
+                scan, "check_device_file_hashes", return_value=([], [], 3, [])
+            ),
             "tqdm": mock.patch.object(scan, "tqdm"),
         }
         with contextlib.ExitStack() as stack:

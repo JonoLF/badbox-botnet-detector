@@ -47,6 +47,7 @@ There is one command: `uv run badbox-botnet-detector`. You can also start it wit
 ```sh
 uv run badbox-botnet-detector [--interface NAME] [--hours N]
 uv run badbox-botnet-detector [--only-device-checks HOST:PORT] [--only-network-check PATH]
+uv run badbox-botnet-detector --report-from PATH
 uv run badbox-botnet-detector --help
 uv run badbox-botnet-detector --version
 ```
@@ -59,9 +60,12 @@ uv run badbox-botnet-detector --version
 | `--hours N` | The length of the capture, as a whole number of hours. Full check only. The default is 2. The minimum is 2. |
 | `--only-device-checks HOST:PORT` | Run the device checks only, on a box that you can already reach. The port must be from 1 to 65535. |
 | `--only-network-check PATH` | Run the network check only, on a saved capture file. |
+| `--report-from PATH` | Print the report again from a `scan-data` file of an earlier full check. Nothing else runs. |
 | `--help`, `-h`, `--version` | Show the help or the version and stop. |
 
 `--interface` or `--hours` together with `--only-device-checks` or `--only-network-check` is a usage error. The program stops with status 2 before it does anything.
+
+`--report-from` together with any other option is also a usage error. `--report-from` reads the file, prints the report and exits with the status of that report. It does not read the capture file again, it does not connect to the box, and it writes no file. A file that the program cannot read, or a file with a different set of fields (for example from another version of the program), is an error with status 2.
 
 ### What runs
 
@@ -118,6 +122,8 @@ The full check writes these files to the directory `captures/` in the root direc
 - `capture-<capture start time>.log` is the capture, as `tcpdump` wrote it.
 - `quarantine-<start time>.log` is the output of the quarantine script (standard output and standard error).
 - `report-<start time>.txt` is the report.
+- `scan-data-<start time>.json` is the full result as JSON: each finding, each item that was not checked, the counts, the network results and the indicator set. It holds all the data of the report. The option `--report-from` makes the report again from this file.
+- `unreadable-paths-<start time>.txt` is the list of the paths that the partition sweep could not read without root. The program writes it only when there is such a path.
 
 ### Ctrl-C
 
@@ -366,7 +372,7 @@ The program computes the SHA-256 of each certificate (DER) and compares it with 
 
 **7. OTA certificates.** The program pulls `/system/etc/security/otacerts.zip`. For each entry (not an empty directory) it reads at most 1 MiB, decodes it as ASCII, and takes each PEM certificate block. Text outside the blocks, a bad block, or an entry without a block is an item that was not checked. The SHA-256 of each certificate is compared with the published OTA fingerprints (`OTA ZIP cert`). A match is a finding of the kind `ota_certificate`. A pull that fails is an item that was not checked.
 
-**8. The partition sweep.** The program first asks the box whether `sha256sum` exists (`command -v sha256sum`). If it does not, the sweep is listed as not checked. Otherwise it runs `find /system /system_ext /vendor /product /odm /data/local/tmp -type f -exec sha256sum {} +` on the box. Lines of the form `HASH  PATH` are compared with the published file hashes (`file_hash`). The comparison is by hash only. Each other line of output, and each line of standard error, is an item that was not checked (for example an unreadable directory). An `adb` error in the output, or no output at all, is an error of the sweep. The sweep is then listed as not checked.
+**8. The partition sweep.** The program first asks the box whether `sha256sum` exists (`command -v sha256sum`). If it does not, the sweep is listed as not checked. Otherwise it runs `find /system /system_ext /vendor /product /odm /data/local/tmp -type f -exec sha256sum {} +` on the box. Lines of the form `HASH  PATH` are compared with the published file hashes (`file_hash`). The comparison is by hash only. Each other line of output, and each line of standard error, is an item that was not checked. The lines that end with `Permission denied` are an exception. `adb` has no root on most boxes, so there can be hundreds of them. The report shows them as one item, with their count and the first 5 lines. The full check writes all of these lines to `captures/unreadable-paths-<start time>.txt`. A partial run writes no file, so there the other lines are lost. An `adb` error in the output, or no output at all, is an error of the sweep. The sweep is then listed as not checked.
 
 **How the program checks the strings of the box.** The program validates everything that it takes from the box before it uses it. The serial must have the form `host:port` with a port from 1 to 65535. Package names, property names, command names and directory names must have a strict shape, because the box runs them in a shell. Paths from the box must be absolute and must not contain NUL. The report writes each string from the box with control characters turned into escape sequences, so that they do not reach the terminal.
 
