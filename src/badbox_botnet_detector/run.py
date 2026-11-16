@@ -1,4 +1,4 @@
-"""The one command, videostrong-botnet-detector.
+"""The one command, badbox-botnet-detector.
 
 Without --device and --capture-file it runs the full check: isolate the port, capture the traffic and scan the box,
 then print one report. The run is timed and ends by itself. Ctrl-C is the early abort.
@@ -23,10 +23,10 @@ import typer
 from tqdm import tqdm
 from typer._click.exceptions import ClickException
 
-from videostrong_botnet_detector import adb, capture, scan
-from videostrong_botnet_detector.indicators import Indicators, load_indicators
+from badbox_botnet_detector import adb, capture, scan
+from badbox_botnet_detector.indicators import Indicators, load_indicators
 
-DISTRIBUTION_NAME = "videostrong-botnet-detector"
+DISTRIBUTION_NAME = "badbox-botnet-detector"
 SYSFS_NETWORK_DIRECTORY = Path("/sys/class/net")
 ETHERNET_TYPE = "1"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -52,11 +52,11 @@ MAXIMUM_PORT = 65535
 NO_DEVICE_ITEM = scan.UncheckedItem("device checks", "no device address was given")
 NO_CAPTURE_ITEM = scan.UncheckedItem("network indicators", "no capture was supplied")
 COMMAND_DESCRIPTION = (
-    "Detect the Videostrong botnet on an Android TV box. Without --device and --capture-file it isolates the box, "
+    "Detect the BADBOX botnet on an Android TV box. Without --device and --capture-file it isolates the box, "
     "captures its traffic and scans it. With one or both of them it runs only those parts. "
     "Exit status 0: no finding and all checks ran. 1: a finding. 2: an error, or a check did not run."
 )
-CAPTURE_CHECK_HINT = "uv run videostrong-botnet-detector --capture-file PATH [--device HOST:PORT]"
+CAPTURE_CHECK_HINT = "uv run badbox-botnet-detector --capture-file PATH [--device HOST:PORT]"
 EXIT_STATUS_ERROR = scan.EXIT_STATUS_INCOMPLETE
 TYPER_INTERRUPT_STATUS = 130
 # The script cleans up in seconds after its input closes. A wait this long is reported, and the wait goes on.

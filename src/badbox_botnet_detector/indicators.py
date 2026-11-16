@@ -7,7 +7,7 @@ from importlib.resources import files
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
-PACKAGE_IMPORT_NAME = "videostrong_botnet_detector"
+PACKAGE_IMPORT_NAME = "badbox_botnet_detector"
 DATA_DIRECTORY_NAME = "data"
 INDICATORS_FILE_NAME = "synthient_readme.md"
 INDICATORS_FILE_DESCRIPTION = f"{PACKAGE_IMPORT_NAME}/{DATA_DIRECTORY_NAME}/{INDICATORS_FILE_NAME}"

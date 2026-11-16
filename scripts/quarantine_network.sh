@@ -5,7 +5,7 @@
 # everything that it made.
 #
 # Usage: quarantine_network.sh --interface NAME [--stop-when-input-closes]
-# (as root; "uv run videostrong-botnet-detector" is the normal way to start it). With the option, the end of standard
+# (as root; "uv run badbox-botnet-detector" is the normal way to start it). With the option, the end of standard
 # input ends the quarantine with the normal clean-up and the exit status 0. Without it, standard input is never read.
 # While the quarantine is active, the script checks its firewall rules and restores them when they are missing.
 

@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from videostrong_botnet_detector.capture import (
+from badbox_botnet_detector.capture import (
     DEFAULT_PERIOD_HOURS,
     MINIMUM_PERIOD_HOURS,
     CaptureError,
@@ -27,10 +27,10 @@ from videostrong_botnet_detector.capture import (
 
 # Every test that reaches capture_traffic patches subprocess.Popen, tqdm, time and the clock, so that the real sudo,
 # the real tcpdump and the real clock are never used and nothing sleeps.
-POPEN_TARGET = "videostrong_botnet_detector.capture.subprocess.Popen"
-TQDM_TARGET = "videostrong_botnet_detector.capture.tqdm"
-MONOTONIC_TARGET = "videostrong_botnet_detector.capture.time.monotonic"
-CLOCK_TARGET = "videostrong_botnet_detector.capture.current_time"
+POPEN_TARGET = "badbox_botnet_detector.capture.subprocess.Popen"
+TQDM_TARGET = "badbox_botnet_detector.capture.tqdm"
+MONOTONIC_TARGET = "badbox_botnet_detector.capture.time.monotonic"
+CLOCK_TARGET = "badbox_botnet_detector.capture.current_time"
 INTERFACE = "eno1"
 START_TIME = datetime(2026, 11, 15, 9, 30, 5, tzinfo=timezone(timedelta(hours=2)))
 END_TIME = START_TIME + timedelta(hours=2)
@@ -421,7 +421,7 @@ class TestCaptureTraffic:
         failing_file = FailingFile()
         process = FakeProcess("one\n", "", 0)
         popen_mock.return_value = process
-        with patch("videostrong_botnet_detector.capture.open_new_capture_file", return_value=failing_file):
+        with patch("badbox_botnet_detector.capture.open_new_capture_file", return_value=failing_file):
             with pytest.raises(CaptureError, match="Could not write the capture file.*No space") as context:
                 capture_traffic(INTERFACE, capture_directory, 1)
         assert isinstance(context.value.__cause__, OSError)
@@ -448,7 +448,7 @@ class TestCaptureTraffic:
         popen_mock.return_value = process
         bars = record_bars(tqdm_mock)
         with (
-            patch("videostrong_botnet_detector.capture.show_progress", side_effect=KeyboardInterrupt),
+            patch("badbox_botnet_detector.capture.show_progress", side_effect=KeyboardInterrupt),
             pytest.raises(KeyboardInterrupt),
         ):
             capture_traffic(INTERFACE, capture_directory, 1)
@@ -553,7 +553,7 @@ class TestCaptureTraffic:
             return opened_files[-1]
 
         with (
-            patch("videostrong_botnet_detector.capture.open_new_capture_file", side_effect=open_and_record),
+            patch("badbox_botnet_detector.capture.open_new_capture_file", side_effect=open_and_record),
             pytest.raises(RuntimeError, match="callback failed"),
         ):
             capture_traffic(INTERFACE, capture_directory, 1, on_started=failing_callback)
@@ -564,6 +564,6 @@ class TestCaptureTraffic:
 
 class TestMainModule:
     def test_python_dash_m_starts_the_one_command(self) -> None:
-        with patch("videostrong_botnet_detector.run.main") as main_mock:
-            runpy.run_module("videostrong_botnet_detector", run_name="__main__")
+        with patch("badbox_botnet_detector.run.main") as main_mock:
+            runpy.run_module("badbox_botnet_detector", run_name="__main__")
         main_mock.assert_called_once_with()

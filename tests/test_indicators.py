@@ -4,8 +4,8 @@ from unittest import mock
 
 import pytest
 
-from videostrong_botnet_detector import indicators
-from videostrong_botnet_detector.indicators import (
+from badbox_botnet_detector import indicators
+from badbox_botnet_detector.indicators import (
     CertificateFingerprint,
     CertificateTarget,
     FileObservable,

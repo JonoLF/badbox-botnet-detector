@@ -15,8 +15,8 @@ from typing import BinaryIO
 
 from tqdm import tqdm
 
-from videostrong_botnet_detector import adb, apk, capture, network
-from videostrong_botnet_detector.indicators import (
+from badbox_botnet_detector import adb, apk, capture, network
+from badbox_botnet_detector.indicators import (
     INDICATORS_FILE_DESCRIPTION,
     CertificateFingerprint,
     CertificateTarget,

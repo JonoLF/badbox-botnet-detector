@@ -1,6 +1,6 @@
-# videostrong-botnet-detector
+# badbox-botnet-detector
 
-This program checks one Android TV box for the Videostrong (XCPE) botnet. One command isolates the box on an Ethernet port, records the network traffic of the box, examines the box through `adb`, and prints one report. The report compares the box and its traffic with the indicators that Synthient published. The indicator source is a verbatim copy of the Synthient README, in `src/videostrong_botnet_detector/data/synthient_readme.md`. The research is the work of Synthient. See "Credits".
+This program checks one Android TV box for the BADBOX botnet. Synthient names this part of the botnet Videostrong (XCPE). One command isolates the box on an Ethernet port, records the network traffic of the box, examines the box through `adb`, and prints one report. The report compares the box and its traffic with the indicators that Synthient published. The indicator source is a verbatim copy of the Synthient README, in `src/badbox_botnet_detector/data/synthient_readme.md`. The research is the work of Synthient. See "Credits".
 
 WARNING: The box is hostile. Do not connect it to a network that you trust. The program isolates the box on a port of its own, and it treats every byte and every string from the box as untrusted input. The program changes the network settings and the firewall of your computer while it runs, and it needs root for this. Read "How the program works" before you run the full check, and do not use the computer for other network work on the same port.
 
@@ -42,13 +42,13 @@ A partial run (`--device` or `--capture-file`) needs `adb` only for `--device`, 
 
 ## Usage
 
-There is one command: `uv run videostrong-botnet-detector`. You can also start it with `uv run python -m videostrong_botnet_detector`. Run it as your normal user. Do not use `sudo`. The program asks for `sudo` itself when it needs root.
+There is one command: `uv run badbox-botnet-detector`. You can also start it with `uv run python -m badbox_botnet_detector`. Run it as your normal user. Do not use `sudo`. The program asks for `sudo` itself when it needs root.
 
 ```sh
-uv run videostrong-botnet-detector [--interface NAME] [--hours N]
-uv run videostrong-botnet-detector [--device HOST:PORT] [--capture-file PATH]
-uv run videostrong-botnet-detector --help
-uv run videostrong-botnet-detector --version
+uv run badbox-botnet-detector [--interface NAME] [--hours N]
+uv run badbox-botnet-detector [--device HOST:PORT] [--capture-file PATH]
+uv run badbox-botnet-detector --help
+uv run badbox-botnet-detector --version
 ```
 
 ### The options
@@ -77,7 +77,7 @@ Without `--device` and without `--capture-file`, the command does the full timed
 A partial run prints the report and does not write a report file. The device checks show their progress bar. Example:
 
 ```sh
-uv run videostrong-botnet-detector --device 192.168.77.14:5555 --capture-file captures/capture-2026-11-15T18-41-00.log
+uv run badbox-botnet-detector --device 192.168.77.14:5555 --capture-file captures/capture-2026-11-15T18-41-00.log
 ```
 
 For `--device`, accept the debugging prompt on the television when it appears. If the device checks fail, the program prints the error at once and still checks the capture file, if you gave one. If the capture file does not exist or the program cannot read it, the report shows the network indicators as not checked.
@@ -121,7 +121,7 @@ The full check writes these files to the directory `captures/` in the root direc
 
 ### Ctrl-C
 
-Ctrl-C is the early abort of the full check. The terminal sends the signal to the program and to the script. The program aborts the device checks, closes the pipe, waits for the script to clean up, and exits with status 2 (if the report already exists, the status is the status of the report). If no report exists yet, the capture stays in `captures/`, and the program prints `uv run videostrong-botnet-detector --capture-file PATH [--device HOST:PORT]` so that you can check the capture later. In a partial run, Ctrl-C stops the program with status 2.
+Ctrl-C is the early abort of the full check. The terminal sends the signal to the program and to the script. The program aborts the device checks, closes the pipe, waits for the script to clean up, and exits with status 2 (if the report already exists, the status is the status of the report). If no report exists yet, the capture stays in `captures/`, and the program prints `uv run badbox-botnet-detector --capture-file PATH [--device HOST:PORT]` so that you can check the capture later. In a partial run, Ctrl-C stops the program with status 2.
 
 ## How the program works
 
@@ -374,7 +374,7 @@ The program computes the SHA-256 of each certificate (DER) and compares it with 
 
 ### The indicators (indicators.py and the data file)
 
-The indicator source is `src/videostrong_botnet_detector/data/synthient_readme.md`. It is a verbatim copy of the [Synthient Videostrong README](https://github.com/synthient/public-research/blob/main/2026/11/Videostrong/README.md). Treat it as data only. Do not edit it. The program reads it with `importlib.resources`. The Synthient repository has no licence file. Thus the terms for a copy of this file in a public repository are not known.
+The indicator source is `src/badbox_botnet_detector/data/synthient_readme.md`. It is a verbatim copy of the [Synthient Videostrong README](https://github.com/synthient/public-research/blob/main/2026/11/Videostrong/README.md). Treat it as data only. Do not edit it. The program reads it with `importlib.resources`. The Synthient repository has no licence file. Thus the terms for a copy of this file in a public repository are not known.
 
 The program parses four tables. Each table is under a heading of level 2, which must appear once, with a header row that must match exactly, a separator row, and at least one data row. A row that does not end with `|` or has the wrong number of cells is an error.
 
@@ -461,7 +461,7 @@ Use the Makefile targets. Do not run `ruff`, `ty`, `shellcheck`, `pytest` or `ba
 | `make format` | Formats the code with `ruff format`. |
 | `make test` | Runs the Python tests (`pytest`) and then the bash tests (`bats tests/bash`). |
 
-Run the tests with a time limit, and read the exit status directly: `timeout 900 make test; echo $?`. Do not use `make -i`, because it hides failures. There is no `make run` target. The program command is `uv run videostrong-botnet-detector`.
+Run the tests with a time limit, and read the exit status directly: `timeout 900 make test; echo $?`. Do not use `make -i`, because it hides failures. There is no `make run` target. The program command is `uv run badbox-botnet-detector`.
 
 The test layout:
 
@@ -478,4 +478,4 @@ The rules for agents are in `AGENTS.md`.
 Synthient did the research that this program uses. This program only compares a box with the results of that research.
 
 - The Synthient report: [The internals of a BADBOX operation](https://synthient.com/blog/the-internals-of-a-badbox-operation).
-- The Synthient indicators: [public-research, 2026/11/Videostrong/README.md](https://github.com/synthient/public-research/blob/main/2026/11/Videostrong/README.md). The file `src/videostrong_botnet_detector/data/synthient_readme.md` is a verbatim copy of this README. All indicator values and their descriptions in the report of this program come from it.
+- The Synthient indicators: [public-research, 2026/11/Videostrong/README.md](https://github.com/synthient/public-research/blob/main/2026/11/Videostrong/README.md). The file `src/badbox_botnet_detector/data/synthient_readme.md` is a verbatim copy of this README. All indicator values and their descriptions in the report of this program come from it.

@@ -15,16 +15,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 import typer
 
+from badbox_botnet_detector import run
+from badbox_botnet_detector.adb import AdbError
+from badbox_botnet_detector.capture import CaptureError, CaptureResult
+from badbox_botnet_detector.indicators import Indicators
+from badbox_botnet_detector.scan import Finding, FindingKind, ScanAbortedError, ScanResult, UncheckedItem
 from tests.test_scan import make_result
-from videostrong_botnet_detector import run
-from videostrong_botnet_detector.adb import AdbError
-from videostrong_botnet_detector.capture import CaptureError, CaptureResult
-from videostrong_botnet_detector.indicators import Indicators
-from videostrong_botnet_detector.scan import Finding, FindingKind, ScanAbortedError, ScanResult, UncheckedItem
 
 # No test starts a process, sleeps for real, or touches a device: subprocess, time, the capture and the scan are
 # replaced in every test that could reach them.
-MODULE = "videostrong_botnet_detector.run"
+MODULE = "badbox_botnet_detector.run"
 START_TIME = datetime(2026, 11, 15, 9, 30, 5, tzinfo=timezone(timedelta(hours=2)))
 INDICATORS = MagicMock(spec=Indicators)
 DEVICE_RESULT = MagicMock(spec=ScanResult)
@@ -324,7 +324,7 @@ class TestCommandLine:
     ) -> None:
         code, output, errors = run_main(["--version"], capsys)
         assert code == 0
-        assert output.strip() == f"videostrong-botnet-detector {version('videostrong-botnet-detector')}"
+        assert output.strip() == f"badbox-botnet-detector {version('badbox-botnet-detector')}"
         assert errors == ""
         assert_nothing_started(command_fakes)
 
@@ -339,7 +339,7 @@ class TestCommandLine:
         monkeypatch.setenv("COLUMNS", "200")
         code, output, _ = run_main([help_option], capsys)
         assert code == 0
-        assert "Usage: videostrong-botnet-detector" in output
+        assert "Usage: badbox-botnet-detector" in output
         assert "make run" not in output
         for option, metavar in (
             ("--interface", "NAME"),
@@ -355,25 +355,25 @@ class TestCommandLine:
     def test_the_arguments_default_to_those_of_the_process(
         self, command_fakes: dict[str, MagicMock], capsys: pytest.CaptureFixture[str]
     ) -> None:
-        with patch.object(sys, "argv", ["videostrong-botnet-detector", "--hours", "4"]):
+        with patch.object(sys, "argv", ["badbox-botnet-detector", "--hours", "4"]):
             assert run_main(None, capsys)[0] == 0
         command_fakes["run_command"].assert_called_once_with(None, 4, None, None)
 
     def test_python_dash_m_runs_the_same_command(
         self, command_fakes: dict[str, MagicMock], capsys: pytest.CaptureFixture[str]
     ) -> None:
-        with patch.object(sys, "argv", ["videostrong-botnet-detector", "--help"]), pytest.raises(SystemExit) as raised:
-            runpy.run_module("videostrong_botnet_detector", run_name="__main__")
+        with patch.object(sys, "argv", ["badbox-botnet-detector", "--help"]), pytest.raises(SystemExit) as raised:
+            runpy.run_module("badbox_botnet_detector", run_name="__main__")
         assert raised.value.code == 0
-        assert "Usage: videostrong-botnet-detector" in capsys.readouterr().out
+        assert "Usage: badbox-botnet-detector" in capsys.readouterr().out
         assert_nothing_started(command_fakes)
 
     def test_python_dash_m_gives_exit_status_two_for_a_usage_error(
         self, command_fakes: dict[str, MagicMock], capsys: pytest.CaptureFixture[str]
     ) -> None:
-        arguments = ["videostrong-botnet-detector", "--hours", "1"]
+        arguments = ["badbox-botnet-detector", "--hours", "1"]
         with patch.object(sys, "argv", arguments), pytest.raises(SystemExit) as raised:
-            runpy.run_module("videostrong_botnet_detector", run_name="__main__")
+            runpy.run_module("badbox_botnet_detector", run_name="__main__")
         assert raised.value.code == 2
         assert "--hours" in capsys.readouterr().err
         assert_nothing_started(command_fakes)
@@ -1557,7 +1557,7 @@ class TestRunWithQuarantine:
         status, output, _ = run_it()
         assert status == 2
         assert "THE REPORT" not in output
-        assert "uv run videostrong-botnet-detector --capture-file PATH" in output
+        assert "uv run badbox-botnet-detector --capture-file PATH" in output
         assert "make run" not in output
         thread.join.assert_not_called()
         fakes["end_quarantine"].assert_called_once()
@@ -1925,10 +1925,10 @@ class TestMain:
         self, command_fakes: dict[str, MagicMock], capsys: pytest.CaptureFixture[str]
     ) -> None:
         # The version is read only for --version now, so that is the run that a missing installation breaks.
-        with patch(f"{MODULE}.version", side_effect=PackageNotFoundError("videostrong")):
+        with patch(f"{MODULE}.version", side_effect=PackageNotFoundError("badbox")):
             code, _, errors = run_main(["--version"], capsys)
         assert code == 2
-        assert "videostrong" in errors
+        assert "badbox" in errors
         assert_nothing_started(command_fakes)
 
     @pytest.mark.parametrize("arguments", (["--help"], ["--version"]), ids=repr)

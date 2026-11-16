@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from videostrong_botnet_detector import apk as apk_module
-from videostrong_botnet_detector.apk import ApkFormatError
+from badbox_botnet_detector import apk as apk_module
+from badbox_botnet_detector.apk import ApkFormatError
 
 FIXTURES_DIRECTORY = Path(__file__).parent / "fixtures"
 FIRST_CERTIFICATE = (FIXTURES_DIRECTORY / "first_certificate.der").read_bytes()

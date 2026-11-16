@@ -1,5 +1,5 @@
 [project]
-name = "videostrong-botnet-detector"
+name = "badbox-botnet-detector"
 version = "0.1.0"
 description = "Check an Android TV box over adb for known botnet indicators."
 readme = "README.md"
@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.scripts]
-videostrong-botnet-detector = "videostrong_botnet_detector.run:main"
+badbox-botnet-detector = "badbox_botnet_detector.run:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]

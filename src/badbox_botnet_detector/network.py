@@ -9,7 +9,7 @@ from enum import Enum
 from ipaddress import ip_address
 from pathlib import Path
 
-from videostrong_botnet_detector.indicators import NetworkObservable
+from badbox_botnet_detector.indicators import NetworkObservable
 
 # 36 of the published URL rows live on these hosts. Many unrelated software projects use them, so a lookup of one
 # of them says nothing about the box.

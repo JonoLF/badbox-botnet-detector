@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 
-from videostrong_botnet_detector.adb import (
+from badbox_botnet_detector.adb import (
     ADB_TIMEOUT_SECONDS,
     MAX_APK_PATHS_PER_PACKAGE,
     PULL_TIMEOUT_SECONDS,
@@ -26,7 +26,7 @@ from videostrong_botnet_detector.adb import (
 )
 
 # Every test patches subprocess.run so that the real adb, and the real device attached to it, is never touched.
-RUN_TARGET = "videostrong_botnet_detector.adb.subprocess.run"
+RUN_TARGET = "badbox_botnet_detector.adb.subprocess.run"
 SERIAL = "192.168.77.14:5555"
 WRONG_TYPE_SERIALS: tuple[Any, ...] = (None, 5555, 1.5, b"192.168.77.14:5555", ["192.168.77.14:5555"], True)
 WRONG_SHAPE_SERIALS = (

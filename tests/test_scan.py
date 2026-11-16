@@ -12,10 +12,10 @@ from unittest import mock
 
 import pytest
 
-from videostrong_botnet_detector import scan
-from videostrong_botnet_detector.adb import AdbError
-from videostrong_botnet_detector.apk import ApkFormatError
-from videostrong_botnet_detector.indicators import (
+from badbox_botnet_detector import scan
+from badbox_botnet_detector.adb import AdbError
+from badbox_botnet_detector.apk import ApkFormatError
+from badbox_botnet_detector.indicators import (
     CertificateFingerprint,
     CertificateTarget,
     FileObservable,
@@ -24,13 +24,13 @@ from videostrong_botnet_detector.indicators import (
     NetworkObservableKind,
     SdkIdentifier,
 )
-from videostrong_botnet_detector.network import (
+from badbox_botnet_detector.network import (
     NetworkCaptureError,
     NetworkMatch,
     NetworkObservation,
     ObservationKind,
 )
-from videostrong_botnet_detector.scan import (
+from badbox_botnet_detector.scan import (
     COVERAGE_LIMITS,
     Finding,
     FindingKind,

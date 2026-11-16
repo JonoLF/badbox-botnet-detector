@@ -6,9 +6,9 @@ from unittest import mock
 
 import pytest
 
-from videostrong_botnet_detector import network
-from videostrong_botnet_detector.indicators import NetworkObservable, NetworkObservableKind, load_indicators
-from videostrong_botnet_detector.network import (
+from badbox_botnet_detector import network
+from badbox_botnet_detector.indicators import NetworkObservable, NetworkObservableKind, load_indicators
+from badbox_botnet_detector.network import (
     SHARED_HOSTS,
     NetworkCaptureError,
     NetworkMatch,
