@@ -146,7 +146,7 @@ def show_progress(
     """Advance the bar with time, not only when a line arrives, until the reader has seen the end of the output."""
     while reader_thread.is_alive():
         reader_thread.join(PROGRESS_INTERVAL_SECONDS)
-        elapsed_seconds = min(time.monotonic() - started_at, total_seconds)
+        elapsed_seconds = min(int(time.monotonic() - started_at), total_seconds)
         progress_bar.update(elapsed_seconds - progress_bar.n)
         progress_bar.set_postfix(lines=state.line_count)
 
