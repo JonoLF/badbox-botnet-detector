@@ -39,6 +39,7 @@ These rules have no exceptions. A mistake isolates a network port, changes the f
 - Names: functions and methods in `snake_case`, classes in `CapWords`, constants and enum members in `UPPER_SNAKE_CASE`. Do not use abbreviations.
 - Format: 120 columns, 4 spaces. Use British spelling.
 - Write Python tests for pytest: plain `assert`, `pytest.raises`, `pytest.mark.parametrize` and fixtures. Do not use `unittest.TestCase`. `unittest.mock` is allowed.
+- The command line uses typer. Do not use `argparse`. Every usage error must exit with status 2, because status 1 means a finding.
 - Each bash script has bats tests.
 - Get the agreement of the owner before you add a new abstraction.
 - A failure in one item (an APK, an archive, a check) is recorded as not checked. It must not stop the scan. Never report an item as checked when it was not.

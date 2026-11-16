@@ -7,7 +7,6 @@ With --device, --capture-file or both it runs only the parts that were named. No
 captured and sudo is never called.
 """
 
-import argparse
 import dataclasses
 import ipaddress
 import subprocess
@@ -18,8 +17,11 @@ from collections.abc import Callable
 from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
+from typing import Annotated
 
+import typer
 from tqdm import tqdm
+from typer._click.exceptions import ClickException
 
 from videostrong_botnet_detector import adb, capture, scan
 from videostrong_botnet_detector.indicators import Indicators, load_indicators
@@ -49,8 +51,14 @@ DEVICE_ONLY_BAR_POSITION = 0
 MAXIMUM_PORT = 65535
 NO_DEVICE_ITEM = scan.UncheckedItem("device checks", "no device address was given")
 NO_CAPTURE_ITEM = scan.UncheckedItem("network indicators", "no capture was supplied")
+COMMAND_DESCRIPTION = (
+    "Detect the Videostrong botnet on an Android TV box. Without --device and --capture-file it isolates the box, "
+    "captures its traffic and scans it. With one or both of them it runs only those parts. "
+    "Exit status 0: no finding and all checks ran. 1: a finding. 2: an error, or a check did not run."
+)
 CAPTURE_CHECK_HINT = "uv run videostrong-botnet-detector --capture-file PATH [--device HOST:PORT]"
 EXIT_STATUS_ERROR = scan.EXIT_STATUS_INCOMPLETE
+TYPER_INTERRUPT_STATUS = 130
 # The script cleans up in seconds after its input closes. A wait this long is reported, and the wait goes on.
 QUARANTINE_END_TIMEOUT_SECONDS = 180.0
 # After the abort signal, the device thread gets this long to stop. One adb command in progress cannot be interrupted.
@@ -137,71 +145,27 @@ def choose_port(port_names: list[str], requested: str | None, ask: Callable[[str
 
 def parse_hours(text: str) -> int:
     """Convert the --hours text to a whole number that the capture accepts."""
+    require_type("text", text, str)
     try:
         hours = int(text)
         capture.validate_period_hours(hours)
     except ValueError as error:
-        raise argparse.ArgumentTypeError(
+        raise typer.BadParameter(
             f"{text!r} is not valid, use a whole number of at least {capture.MINIMUM_PERIOD_HOURS}"
         ) from error
     return hours
 
 
 def parse_device_address(text: str) -> str:
-    """Return text when it has the shape host:port with a port from 1 to 65535, else raise ArgumentTypeError."""
+    """Return text when it has the shape host:port with a port from 1 to 65535, else raise typer.BadParameter."""
     require_type("text", text, str)
     address_match = adb.SERIAL_PATTERN.fullmatch(text)
     if address_match is None or not 1 <= int(address_match.group(1)) <= MAXIMUM_PORT:
-        raise argparse.ArgumentTypeError(
+        raise typer.BadParameter(
             f"the device address must have the form host:port with a port from 1 to {MAXIMUM_PORT}, "
             f"for example 192.168.77.14:5555, received {text!r}"
         )
     return text
-
-
-def parse_arguments(arguments: list[str]) -> argparse.Namespace:
-    """Read the command line. A bad value stops the program with exit status 2 before anything starts.
-
-    The hours are None in the result when --device or --capture-file is given, because those runs have no capture
-    period. Without them the hours are the default.
-    """
-    require_type("arguments", arguments, list)
-    parser = argparse.ArgumentParser(
-        prog=DISTRIBUTION_NAME,
-        description="Detect the Videostrong botnet on an Android TV box. Without --device and --capture-file it "
-        "isolates the box, captures its traffic and scans it. With one or both of them it runs only those parts. "
-        "Exit status 0: no finding and all checks ran. 1: a finding. "
-        "2: an error, or a check did not run.",
-    )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {version(DISTRIBUTION_NAME)}")
-    parser.add_argument(
-        "--interface", metavar="NAME", help="the Ethernet port for the box. Without it the program asks"
-    )
-    parser.add_argument(
-        "--hours",
-        type=parse_hours,
-        metavar="N",
-        help=f"hours of capture, at least {capture.MINIMUM_PERIOD_HOURS}, default {capture.DEFAULT_PERIOD_HOURS}",
-    )
-    parser.add_argument(
-        "--device",
-        type=parse_device_address,
-        metavar="HOST:PORT",
-        help="run only the device checks, on a box that is already reachable",
-    )
-    parser.add_argument(
-        "--capture-file",
-        type=Path,
-        metavar="PATH",
-        help="run only the network check, on a saved capture file as tcpdump wrote it",
-    )
-    options = parser.parse_args(arguments)
-    is_partial_run = options.device is not None or options.capture_file is not None
-    if is_partial_run and (options.interface is not None or options.hours is not None):
-        parser.error("--interface and --hours apply to the full run, so not with --device or --capture-file")
-    if not is_partial_run and options.hours is None:
-        options.hours = capture.DEFAULT_PERIOD_HOURS
-    return options
 
 
 def authenticate_sudo() -> None:
@@ -767,30 +731,115 @@ def run_partial_check(device_address: str | None, capture_file: Path | None) -> 
     return scan.exit_status_for(result)
 
 
-def run_command(arguments: list[str]) -> int:
+def run_command(
+    interface_name: str | None, period_hours: int, device_address: str | None, capture_file: Path | None
+) -> int:
     """Run the full check, or only the named parts. Return the exit status."""
-    options = parse_arguments(arguments)
-    if options.device is not None or options.capture_file is not None:
-        return run_partial_check(options.device, options.capture_file)
-    port_name = choose_port(list_ethernet_ports(SYSFS_NETWORK_DIRECTORY), options.interface, input, sys.stdin.isatty())
+    require_type("interface_name", interface_name, (str, type(None)))
+    require_type("period_hours", period_hours, int)
+    require_type("device_address", device_address, (str, type(None)))
+    require_type("capture_file", capture_file, (Path, type(None)))
+    if device_address is not None or capture_file is not None:
+        return run_partial_check(device_address, capture_file)
+    port_name = choose_port(list_ethernet_ports(SYSFS_NETWORK_DIRECTORY), interface_name, input, sys.stdin.isatty())
     indicators = load_indicators()
     authenticate_sudo()
     start_time = capture.current_time()
     log_path = CAPTURES_DIRECTORY / f"quarantine-{start_time.strftime(capture.CAPTURE_FILE_TIME_FORMAT)}.log"
     process = start_quarantine(port_name, log_path)
-    return run_with_quarantine(process, indicators, port_name, options.hours, log_path, start_time)
+    return run_with_quarantine(process, indicators, port_name, period_hours, log_path, start_time)
+
+
+def print_error(error: Exception) -> None:
+    """Print an error of the program on the standard error."""
+    # The text may come from the hostile box, so control characters are made visible.
+    print(f"error: {scan.escape_text(str(error))}", file=sys.stderr)
+
+
+def print_version(requested: bool) -> None:
+    """Print the program name and version, then exit with status 0, when --version was given."""
+    if requested:
+        typer.echo(f"{DISTRIBUTION_NAME} {version(DISTRIBUTION_NAME)}")
+        raise typer.Exit()
+
+
+application = typer.Typer(
+    add_completion=False,
+    pretty_exceptions_enable=False,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+
+
+@application.command(help=COMMAND_DESCRIPTION)
+def run_from_command_line(
+    context: typer.Context,
+    interface: Annotated[
+        str | None, typer.Option(metavar="NAME", help="The Ethernet port for the box. Without it the program asks.")
+    ] = None,
+    hours: Annotated[
+        int | None,
+        typer.Option(
+            metavar="N",
+            parser=parse_hours,
+            help=f"Hours of capture, at least {capture.MINIMUM_PERIOD_HOURS}, default {capture.DEFAULT_PERIOD_HOURS}.",
+        ),
+    ] = None,
+    device: Annotated[
+        str | None,
+        typer.Option(
+            metavar="HOST:PORT",
+            parser=parse_device_address,
+            help="Run only the device checks, on a box that is already reachable.",
+        ),
+    ] = None,
+    capture_file: Annotated[
+        Path | None,
+        typer.Option(metavar="PATH", help="Run only the network check, on a saved capture file as tcpdump wrote it."),
+    ] = None,
+    version_requested: Annotated[
+        bool, typer.Option("--version", callback=print_version, is_eager=True, help="Show the version and exit.")
+    ] = False,
+) -> int:
+    """Check the options, then run the command. Every error of the program is printed and gives exit status 2."""
+    is_partial_run = device is not None or capture_file is not None
+    if is_partial_run and (interface is not None or hours is not None):
+        context.fail("--interface and --hours apply to the full run, so not with --device or --capture-file")
+    period_hours = capture.DEFAULT_PERIOD_HOURS if hours is None else hours
+    # typer turns KeyboardInterrupt into exit status 130 and an EOFError into 1, so both are handled here.
+    try:
+        return run_command(interface, period_hours, device, capture_file)
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return EXIT_STATUS_ERROR
+    except Exception as error:
+        print_error(error)
+        return EXIT_STATUS_ERROR
 
 
 def main(arguments: list[str] | None = None) -> None:
-    """Run the command and exit. Any exception is a clear error and exit status 2."""
+    """Run the command and exit. A usage error, or any other exception, is a clear error and exit status 2.
+
+    standalone_mode is off: typer then returns the status of the command and raises its errors, so the exit status is
+    always chosen here. In standalone mode typer exits with 1 on some of them, and 1 means a finding.
+    """
     try:
-        status = run_command(sys.argv[1:] if arguments is None else arguments)
-    except KeyboardInterrupt:
-        print("\nInterrupted.", file=sys.stderr)
+        status = application(
+            args=sys.argv[1:] if arguments is None else arguments, prog_name=DISTRIBUTION_NAME, standalone_mode=False
+        )
+    except ClickException as error:
+        error.show()
         status = EXIT_STATUS_ERROR
+    except typer.Abort:
+        print("\nAborted.", file=sys.stderr)
+        status = EXIT_STATUS_ERROR
+    except SystemExit as error:
+        # typer exits with 1 on a broken pipe, and 1 means a finding. A finding is returned, never raised.
+        status = error.code if error.code in (None, 0) else EXIT_STATUS_ERROR
     except Exception as error:
-        # The text may come from the hostile box, so control characters are made visible.
-        print(f"error: {scan.escape_text(str(error))}", file=sys.stderr)
+        print_error(error)
+        status = EXIT_STATUS_ERROR
+    if status == TYPER_INTERRUPT_STATUS:
+        print("\nInterrupted.", file=sys.stderr)
         status = EXIT_STATUS_ERROR
     sys.exit(status)
 

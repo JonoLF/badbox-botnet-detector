@@ -8,7 +8,7 @@ WARNING: The box is hostile. Do not connect it to a network that you trust. The 
 
 ### Prerequisites
 
-You must have [uv](https://docs.astral.sh/uv/) and GNU Make on your computer. The program uses Python 3.14 or later. The command `uv sync` installs it. The only Python package that the program needs at run time is `tqdm`. The development tools are `pytest`, `ruff`, `ty` and `types-tqdm`.
+You must have [uv](https://docs.astral.sh/uv/) and GNU Make on your computer. The program uses Python 3.14 or later. The command `uv sync` installs it. The Python packages that the program needs at run time are `tqdm` and `typer`. The development tools are `pytest`, `ruff`, `ty` and `types-tqdm`.
 
 The full check needs these host tools. The package names are the names on Debian and Ubuntu. Other distributions use other names.
 
@@ -59,7 +59,7 @@ uv run videostrong-botnet-detector --version
 | `--hours N` | The length of the capture, as a whole number of hours. Full check only. The default is 2. The minimum is 2. |
 | `--device HOST:PORT` | Run the device checks only, on a box that you can already reach. The port must be from 1 to 65535. |
 | `--capture-file PATH` | Run the network check only, on a saved capture file. |
-| `--help`, `--version` | Show the help or the version and stop. |
+| `--help`, `-h`, `--version` | Show the help or the version and stop. |
 
 `--interface` or `--hours` together with `--device` or `--capture-file` is a usage error. The program stops with status 2 before it does anything.
 
