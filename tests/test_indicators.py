@@ -1,7 +1,8 @@
 import dataclasses
-import unittest
 from typing import Any
 from unittest import mock
+
+import pytest
 
 from videostrong_botnet_detector import indicators
 from videostrong_botnet_detector.indicators import (
@@ -86,129 +87,168 @@ TABLE_COLUMNS = ("Name", "Value")
 NON_KIND_VALUES: tuple[Any, ...] = (None, "domain", "DOMAIN", 1, True, ("DOMAIN",), object())
 HOSTILE_LONG_LABEL = "a" * 100_000
 
+KNOWN_CERTIFICATE_TARGETS = {
+    "Backup router TLS": CertificateTarget.SERVER_TLS,
+    "Nexus APK signer": CertificateTarget.APK_SIGNER,
+    "Yoka app signer": CertificateTarget.APK_SIGNER,
+    "OTA ZIP cert": CertificateTarget.OTA,
+}
 
-class DataTypesTest(unittest.TestCase):
+SPLIT_CALLEE_CASES = (
+    ("urlsplit", NetworkObservableKind.URL, "http://a.com"),
+    ("urlsplit", NetworkObservableKind.URL_PATTERN, "http://a.com"),
+    ("ip_address", NetworkObservableKind.IP_ADDRESS, "1.2.3.4"),
+)
+PARSE_NETWORK_OBSERVABLE_CALLEES = ("classify_network_observable_kind", "refang_indicator", "split_host_and_port")
+PARSE_CERTIFICATE_FINGERPRINT_CALLEES = ("classify_certificate_role", "validate_sha256_hex")
+PARSE_INDICATORS_CALLEES = (
+    "extract_markdown_table",
+    "parse_file_observable",
+    "parse_certificate_fingerprint",
+    "parse_network_observable",
+    "parse_sdk_identifier",
+    "select_package_names",
+)
+BAD_PORTS = ("0", "65536", "99999", "-1", "abc", "", "+80", " 80", "8 0", "٣٣", "9" * 100_000)
+BLANK_MARKDOWN_TEXTS = ("", "   ", "\n\n", "\t \r\n")
+
+
+class TestDataTypes:
     def test_indicator_format_error_is_a_value_error(self) -> None:
-        self.assertTrue(issubclass(IndicatorFormatError, ValueError))
+        assert issubclass(IndicatorFormatError, ValueError)
 
     def test_network_observable_kind_has_exactly_the_five_documented_members(self) -> None:
-        self.assertEqual(
-            {member.name for member in NetworkObservableKind},
-            {"DOMAIN", "HOST_PORT", "IP_ADDRESS", "URL", "URL_PATTERN"},
-        )
+        assert {member.name for member in NetworkObservableKind} == {
+            "DOMAIN",
+            "HOST_PORT",
+            "IP_ADDRESS",
+            "URL",
+            "URL_PATTERN",
+        }
 
     def test_certificate_target_has_exactly_the_three_documented_members(self) -> None:
-        self.assertEqual({member.name for member in CertificateTarget}, {"APK_SIGNER", "OTA", "SERVER_TLS"})
+        assert {member.name for member in CertificateTarget} == {"APK_SIGNER", "OTA", "SERVER_TLS"}
 
-    def test_dataclasses_are_frozen(self) -> None:
-        instances: tuple[Any, ...] = (
+    @pytest.mark.parametrize(
+        "instance",
+        (
             FileObservable("f", "v", "d", SHA_A, "x"),
             CertificateFingerprint("r", CertificateTarget.OTA, SHA_A, "c"),
             SdkIdentifier("s", "i"),
             NetworkObservable("c", NetworkObservableKind.DOMAIN, "a.com", "x", "a.com", None),
             Indicators((), (), (), frozenset(), ()),
-        )
-        for instance in instances:
-            first_field_name = dataclasses.fields(instance)[0].name
-            with self.subTest(type=type(instance).__name__), self.assertRaises(dataclasses.FrozenInstanceError):
-                setattr(instance, first_field_name, "changed")
+        ),
+        ids=lambda instance: type(instance).__name__,
+    )
+    def test_dataclasses_are_frozen(self, instance: Any) -> None:
+        first_field_name = dataclasses.fields(instance)[0].name
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(instance, first_field_name, "changed")
 
 
-class RefangIndicatorTest(unittest.TestCase):
-    def test_rejects_value_that_is_not_a_string(self) -> None:
-        for value in NON_STRING_VALUES:
-            with self.subTest(value=value), self.assertRaisesRegex(TypeError, r"value must be a str, got"):
-                indicators.refang_indicator(value)
+class TestRefangIndicator:
+    @pytest.mark.parametrize("value", NON_STRING_VALUES)
+    def test_rejects_value_that_is_not_a_string(self, value: Any) -> None:
+        with pytest.raises(TypeError, match=r"value must be a str, got"):
+            indicators.refang_indicator(value)
 
     def test_rejects_empty_value(self) -> None:
-        with self.assertRaisesRegex(ValueError, r"value must not be empty"):
+        with pytest.raises(ValueError, match=r"value must not be empty"):
             indicators.refang_indicator("")
 
-    def test_returns_the_value_unchanged_when_it_is_hostile_but_not_defanged(self) -> None:
-        for value in ("a.b\x00\n\t.c", HOSTILE_LONG_LABEL, "[.", "[..]", "hxxp:/x", "hxxpx://a.com", "‮[​.]"):
-            with self.subTest(value=value[:20]):
-                self.assertEqual(indicators.refang_indicator(value), value)
+    @pytest.mark.parametrize(
+        "value",
+        (
+            "a.b\x00\n\t.c",
+            pytest.param(HOSTILE_LONG_LABEL, id="long label"),
+            "[.",
+            "[..]",
+            "hxxp:/x",
+            "hxxpx://a.com",
+            "‮[​.]",
+        ),
+    )
+    def test_returns_the_value_unchanged_when_it_is_hostile_but_not_defanged(self, value: str) -> None:
+        assert indicators.refang_indicator(value) == value
 
-    def test_returns_the_refanged_value(self) -> None:
-        expected_refanged_values = {
-            "gitlab[.]paigod[.]work": "gitlab.paigod.work",
-            "121[.]4[.]8[.]146:22345": "121.4.8.146:22345",
-            "newstun[.]linkfog[.]cn:3478": "newstun.linkfog.cn:3478",
-            "219[.]134[.]163[.]210": "219.134.163.210",
-            "hxxps://ott[.]szbboys[.]com": "https://ott.szbboys.com",
-            "hxxp://img[.]amhib[.]com/imp.php": "http://img.amhib.com/imp.php",
-            "hxxps://api[.]dgjm[.]online/lib?pageNumber=1&pageSize=10000&status=1": (
-                "https://api.dgjm.online/lib?pageNumber=1&pageSize=10000&status=1"
+    @pytest.mark.parametrize(
+        ("defanged", "expected"),
+        (
+            ("gitlab[.]paigod[.]work", "gitlab.paigod.work"),
+            ("121[.]4[.]8[.]146:22345", "121.4.8.146:22345"),
+            ("newstun[.]linkfog[.]cn:3478", "newstun.linkfog.cn:3478"),
+            ("219[.]134[.]163[.]210", "219.134.163.210"),
+            ("hxxps://ott[.]szbboys[.]com", "https://ott.szbboys.com"),
+            ("hxxp://img[.]amhib[.]com/imp.php", "http://img.amhib.com/imp.php"),
+            (
+                "hxxps://api[.]dgjm[.]online/lib?pageNumber=1&pageSize=10000&status=1",
+                "https://api.dgjm.online/lib?pageNumber=1&pageSize=10000&status=1",
             ),
-            "hxxp://ott[.]szbboys[.]com:8000": "http://ott.szbboys.com:8000",
-            "hxxp://ota{ver}{model}[.]szbboys[.]com/otaupgrade/update": (
-                "http://ota{ver}{model}.szbboys.com/otaupgrade/update"
+            ("hxxp://ott[.]szbboys[.]com:8000", "http://ott.szbboys.com:8000"),
+            (
+                "hxxp://ota{ver}{model}[.]szbboys[.]com/otaupgrade/update",
+                "http://ota{ver}{model}.szbboys.com/otaupgrade/update",
             ),
-            "already.refanged.com": "already.refanged.com",
-        }
-        for defanged, expected in expected_refanged_values.items():
-            with self.subTest(defanged=defanged):
-                self.assertEqual(indicators.refang_indicator(defanged), expected)
+            ("already.refanged.com", "already.refanged.com"),
+        ),
+    )
+    def test_returns_the_refanged_value(self, defanged: str, expected: str) -> None:
+        assert indicators.refang_indicator(defanged) == expected
 
     def test_returns_a_value_whose_scheme_is_refanged_only_at_the_start(self) -> None:
-        self.assertEqual(
-            indicators.refang_indicator("hxxp://a[.]com/hxxp://b[.]com"),
-            "http://a.com/hxxp://b.com",
-        )
+        assert indicators.refang_indicator("hxxp://a[.]com/hxxp://b[.]com") == "http://a.com/hxxp://b.com"
 
 
-class ClassifyNetworkObservableKindTest(unittest.TestCase):
-    def test_rejects_type_cell_that_is_not_a_string(self) -> None:
-        for type_cell in NON_STRING_VALUES:
-            with self.subTest(type_cell=type_cell), self.assertRaisesRegex(TypeError, r"type_cell must be a str, got"):
-                indicators.classify_network_observable_kind(type_cell)
+class TestClassifyNetworkObservableKind:
+    @pytest.mark.parametrize("type_cell", NON_STRING_VALUES)
+    def test_rejects_type_cell_that_is_not_a_string(self, type_cell: Any) -> None:
+        with pytest.raises(TypeError, match=r"type_cell must be a str, got"):
+            indicators.classify_network_observable_kind(type_cell)
 
     def test_rejects_empty_type_cell(self) -> None:
-        with self.assertRaisesRegex(IndicatorFormatError, r"unknown network observable type ''"):
+        with pytest.raises(IndicatorFormatError, match=r"unknown network observable type ''"):
             indicators.classify_network_observable_kind("")
 
-    def test_raises_format_error_when_type_is_unknown(self) -> None:
-        for type_cell in ("Email", "domain", " Domain", "Domain ", "Host:Port", "URL  pattern", "IPv4", "Hash"):
-            with (
-                self.subTest(type_cell=type_cell),
-                self.assertRaisesRegex(IndicatorFormatError, r"unknown network observable type .*expected one of"),
-            ):
-                indicators.classify_network_observable_kind(type_cell)
+    @pytest.mark.parametrize(
+        "type_cell", ("Email", "domain", " Domain", "Domain ", "Host:Port", "URL  pattern", "IPv4", "Hash")
+    )
+    def test_raises_format_error_when_type_is_unknown(self, type_cell: str) -> None:
+        with pytest.raises(IndicatorFormatError, match=r"unknown network observable type .*expected one of"):
+            indicators.classify_network_observable_kind(type_cell)
 
-    def test_returns_the_kind_for_each_known_type(self) -> None:
-        expected_kinds = {
-            "Domain": NetworkObservableKind.DOMAIN,
-            "Host:port": NetworkObservableKind.HOST_PORT,
-            "IP": NetworkObservableKind.IP_ADDRESS,
-            "URL": NetworkObservableKind.URL,
-            "URL pattern": NetworkObservableKind.URL_PATTERN,
-        }
-        for type_cell, expected_kind in expected_kinds.items():
-            with self.subTest(type_cell=type_cell):
-                self.assertIs(indicators.classify_network_observable_kind(type_cell), expected_kind)
+    @pytest.mark.parametrize(
+        ("type_cell", "expected_kind"),
+        (
+            ("Domain", NetworkObservableKind.DOMAIN),
+            ("Host:port", NetworkObservableKind.HOST_PORT),
+            ("IP", NetworkObservableKind.IP_ADDRESS),
+            ("URL", NetworkObservableKind.URL),
+            ("URL pattern", NetworkObservableKind.URL_PATTERN),
+        ),
+    )
+    def test_returns_the_kind_for_each_known_type(self, type_cell: str, expected_kind: NetworkObservableKind) -> None:
+        assert indicators.classify_network_observable_kind(type_cell) is expected_kind
 
 
-class SplitHostAndPortTest(unittest.TestCase):
-    def test_rejects_kind_that_is_not_a_network_observable_kind(self) -> None:
-        for kind in NON_KIND_VALUES:
-            with (
-                self.subTest(kind=kind),
-                self.assertRaisesRegex(TypeError, r"kind must be a NetworkObservableKind, got"),
-            ):
-                indicators.split_host_and_port(kind, "a.com")
+class TestSplitHostAndPort:
+    @pytest.mark.parametrize("kind", NON_KIND_VALUES)
+    def test_rejects_kind_that_is_not_a_network_observable_kind(self, kind: Any) -> None:
+        with pytest.raises(TypeError, match=r"kind must be a NetworkObservableKind, got"):
+            indicators.split_host_and_port(kind, "a.com")
 
-    def test_rejects_value_that_is_not_a_string(self) -> None:
-        for value in NON_STRING_VALUES:
-            with self.subTest(value=value), self.assertRaisesRegex(TypeError, r"value must be a str, got"):
-                indicators.split_host_and_port(NetworkObservableKind.DOMAIN, value)
+    @pytest.mark.parametrize("value", NON_STRING_VALUES)
+    def test_rejects_value_that_is_not_a_string(self, value: Any) -> None:
+        with pytest.raises(TypeError, match=r"value must be a str, got"):
+            indicators.split_host_and_port(NetworkObservableKind.DOMAIN, value)
 
-    def test_rejects_empty_value(self) -> None:
-        for kind in NetworkObservableKind:
-            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, r"value must not be empty"):
-                indicators.split_host_and_port(kind, "")
+    @pytest.mark.parametrize("kind", NetworkObservableKind)
+    def test_rejects_empty_value(self, kind: NetworkObservableKind) -> None:
+        with pytest.raises(ValueError, match=r"value must not be empty"):
+            indicators.split_host_and_port(kind, "")
 
-    def test_raises_format_error_when_the_host_is_empty(self) -> None:
-        cases = (
+    @pytest.mark.parametrize(
+        ("kind", "value"),
+        (
             (NetworkObservableKind.URL, "not-a-url"),
             (NetworkObservableKind.URL, "http:///path"),
             (NetworkObservableKind.URL, "http://:8000/x"),
@@ -216,78 +256,69 @@ class SplitHostAndPortTest(unittest.TestCase):
             (NetworkObservableKind.HOST_PORT, ":22345"),
             (NetworkObservableKind.URL_PATTERN, "http://{ver}/x"),
             (NetworkObservableKind.URL_PATTERN, "http://{ver}.{model}/x"),
-        )
-        for kind, value in cases:
-            with self.subTest(kind=kind, value=value), self.assertRaisesRegex(IndicatorFormatError, r"empty host"):
-                indicators.split_host_and_port(kind, value)
+        ),
+    )
+    def test_raises_format_error_when_the_host_is_empty(self, kind: NetworkObservableKind, value: str) -> None:
+        with pytest.raises(IndicatorFormatError, match=r"empty host"):
+            indicators.split_host_and_port(kind, value)
 
-    def test_raises_format_error_when_the_port_is_not_between_1_and_65535(self) -> None:
-        bad_ports = ("0", "65536", "99999", "-1", "abc", "", "+80", " 80", "8 0", "٣٣", "9" * 100_000)
-        for bad_port in bad_ports:
-            for kind, template in (
-                (NetworkObservableKind.HOST_PORT, "a.com:{port}"),
-                (NetworkObservableKind.URL, "http://a.com:{port}/x"),
-                (NetworkObservableKind.URL_PATTERN, "http://a{{ver}}.b.com:{port}/x"),
-            ):
-                with (
-                    self.subTest(kind=kind, port=bad_port[:10]),
-                    self.assertRaisesRegex(IndicatorFormatError, r"port.*between 1 and 65535"),
-                ):
-                    indicators.split_host_and_port(kind, template.format(port=bad_port))
+    @pytest.mark.parametrize("bad_port", BAD_PORTS, ids=[repr(bad_port[:10]) for bad_port in BAD_PORTS])
+    @pytest.mark.parametrize(
+        ("kind", "template"),
+        (
+            (NetworkObservableKind.HOST_PORT, "a.com:{port}"),
+            (NetworkObservableKind.URL, "http://a.com:{port}/x"),
+            (NetworkObservableKind.URL_PATTERN, "http://a{{ver}}.b.com:{port}/x"),
+        ),
+    )
+    def test_raises_format_error_when_the_port_is_not_between_1_and_65535(
+        self, kind: NetworkObservableKind, template: str, bad_port: str
+    ) -> None:
+        with pytest.raises(IndicatorFormatError, match=r"port.*between 1 and 65535"):
+            indicators.split_host_and_port(kind, template.format(port=bad_port))
 
     def test_raises_format_error_when_a_host_and_port_value_has_no_port(self) -> None:
-        with self.assertRaisesRegex(IndicatorFormatError, r"HOST_PORT.*'a\.com'.*must end with ':<port>'"):
+        with pytest.raises(IndicatorFormatError, match=r"HOST_PORT.*'a\.com'.*must end with ':<port>'"):
             indicators.split_host_and_port(NetworkObservableKind.HOST_PORT, "a.com")
 
-    def test_raises_format_error_when_an_ip_address_is_not_an_ip_address(self) -> None:
-        for value in ("300.1.1.1", "1.2.3", "a.com", "1.2.3.4:80", "1.2.3.4/24", " 1.2.3.4", "1.2.3.4\n"):
-            with (
-                self.subTest(value=value),
-                self.assertRaisesRegex(IndicatorFormatError, r"cannot split IP_ADDRESS value"),
-            ):
-                indicators.split_host_and_port(NetworkObservableKind.IP_ADDRESS, value)
+    @pytest.mark.parametrize(
+        "value", ("300.1.1.1", "1.2.3", "a.com", "1.2.3.4:80", "1.2.3.4/24", " 1.2.3.4", "1.2.3.4\n")
+    )
+    def test_raises_format_error_when_an_ip_address_is_not_an_ip_address(self, value: str) -> None:
+        with pytest.raises(IndicatorFormatError, match=r"cannot split IP_ADDRESS value"):
+            indicators.split_host_and_port(NetworkObservableKind.IP_ADDRESS, value)
 
-    def test_raises_format_error_when_the_url_is_malformed(self) -> None:
-        for kind in (NetworkObservableKind.URL, NetworkObservableKind.URL_PATTERN):
-            with (
-                self.subTest(kind=kind),
-                self.assertRaisesRegex(IndicatorFormatError, r"cannot split .*'http://\[::1'"),
-            ):
-                indicators.split_host_and_port(kind, "http://[::1")
+    @pytest.mark.parametrize("kind", (NetworkObservableKind.URL, NetworkObservableKind.URL_PATTERN))
+    def test_raises_format_error_when_the_url_is_malformed(self, kind: NetworkObservableKind) -> None:
+        with pytest.raises(IndicatorFormatError, match=r"cannot split .*'http://\[::1'"):
+            indicators.split_host_and_port(kind, "http://[::1")
 
-    def test_raises_format_error_when_a_called_function_raises_value_error(self) -> None:
-        cases = (
-            ("urlsplit", NetworkObservableKind.URL, "http://a.com"),
-            ("urlsplit", NetworkObservableKind.URL_PATTERN, "http://a.com"),
-            ("ip_address", NetworkObservableKind.IP_ADDRESS, "1.2.3.4"),
-        )
-        for callee_name, kind, value in cases:
-            failure = ValueError("callee failed")
-            with (
-                self.subTest(callee=callee_name, kind=kind),
-                mock.patch.object(indicators, callee_name, side_effect=failure),
-                self.assertRaisesRegex(IndicatorFormatError, r"cannot split.*callee failed") as raised,
-            ):
-                indicators.split_host_and_port(kind, value)
-            self.assertIs(raised.exception.__cause__, failure)
+    @pytest.mark.parametrize(("callee_name", "kind", "value"), SPLIT_CALLEE_CASES)
+    def test_raises_format_error_when_a_called_function_raises_value_error(
+        self, callee_name: str, kind: NetworkObservableKind, value: str
+    ) -> None:
+        failure = ValueError("callee failed")
+        with (
+            mock.patch.object(indicators, callee_name, side_effect=failure),
+            pytest.raises(IndicatorFormatError, match=r"cannot split.*callee failed") as raised,
+        ):
+            indicators.split_host_and_port(kind, value)
+        assert raised.value.__cause__ is failure
 
-    def test_raises_format_error_when_a_called_function_fails_unexpectedly(self) -> None:
-        cases = (
-            ("urlsplit", NetworkObservableKind.URL, "http://a.com"),
-            ("urlsplit", NetworkObservableKind.URL_PATTERN, "http://a.com"),
-            ("ip_address", NetworkObservableKind.IP_ADDRESS, "1.2.3.4"),
-        )
-        for callee_name, kind, value in cases:
-            with (
-                self.subTest(callee=callee_name, kind=kind),
-                mock.patch.object(indicators, callee_name, side_effect=UNEXPECTED_FAILURE),
-                self.assertRaisesRegex(IndicatorFormatError, r"unexpected failure.*callee crashed") as raised,
-            ):
-                indicators.split_host_and_port(kind, value)
-            self.assertIs(raised.exception.__cause__, UNEXPECTED_FAILURE)
+    @pytest.mark.parametrize(("callee_name", "kind", "value"), SPLIT_CALLEE_CASES)
+    def test_raises_format_error_when_a_called_function_fails_unexpectedly(
+        self, callee_name: str, kind: NetworkObservableKind, value: str
+    ) -> None:
+        with (
+            mock.patch.object(indicators, callee_name, side_effect=UNEXPECTED_FAILURE),
+            pytest.raises(IndicatorFormatError, match=r"unexpected failure.*callee crashed") as raised,
+        ):
+            indicators.split_host_and_port(kind, value)
+        assert raised.value.__cause__ is UNEXPECTED_FAILURE
 
-    def test_returns_the_host_and_port_for_each_kind(self) -> None:
-        cases = (
+    @pytest.mark.parametrize(
+        ("kind", "value", "expected"),
+        (
             (NetworkObservableKind.DOMAIN, "gitlab.paigod.work", ("gitlab.paigod.work", None)),
             (NetworkObservableKind.DOMAIN, "Mixed.Case.COM", ("mixed.case.com", None)),
             (NetworkObservableKind.IP_ADDRESS, "219.134.163.210", ("219.134.163.210", None)),
@@ -320,19 +351,21 @@ class SplitHostAndPortTest(unittest.TestCase):
             (NetworkObservableKind.URL_PATTERN, "http://a.{model}.example.com/p", ("example.com", None)),
             (NetworkObservableKind.URL_PATTERN, "http://ota{ver}.szbboys.com:8080/p", ("szbboys.com", 8080)),
             (NetworkObservableKind.URL_PATTERN, "http://example.com/{id}", ("example.com", None)),
-        )
-        for kind, value, expected in cases:
-            with self.subTest(kind=kind, value=value):
-                self.assertEqual(indicators.split_host_and_port(kind, value), expected)
+        ),
+    )
+    def test_returns_the_host_and_port_for_each_kind(
+        self, kind: NetworkObservableKind, value: str, expected: tuple[str, int | None]
+    ) -> None:
+        assert indicators.split_host_and_port(kind, value) == expected
 
     def test_returns_the_host_when_the_value_is_very_long(self) -> None:
-        self.assertEqual(
-            indicators.split_host_and_port(NetworkObservableKind.URL, f"http://{HOSTILE_LONG_LABEL}.com/x"),
-            (f"{HOSTILE_LONG_LABEL}.com", None),
+        assert indicators.split_host_and_port(NetworkObservableKind.URL, f"http://{HOSTILE_LONG_LABEL}.com/x") == (
+            f"{HOSTILE_LONG_LABEL}.com",
+            None,
         )
 
 
-class ParseNetworkObservableTest(unittest.TestCase):
+class TestParseNetworkObservable:
     VALID_CELLS = (
         "ADMOYU",
         "URL",
@@ -340,72 +373,64 @@ class ParseNetworkObservableTest(unittest.TestCase):
         "Plugin listing endpoint",
     )
 
-    def test_rejects_cells_that_are_not_a_tuple(self) -> None:
-        for cells in NON_TUPLE_VALUES:
-            with self.subTest(cells=cells), self.assertRaisesRegex(TypeError, r"cells must be a tuple, got"):
-                indicators.parse_network_observable(cells)
+    @pytest.mark.parametrize("cells", NON_TUPLE_VALUES)
+    def test_rejects_cells_that_are_not_a_tuple(self, cells: Any) -> None:
+        with pytest.raises(TypeError, match=r"cells must be a tuple, got"):
+            indicators.parse_network_observable(cells)
 
-    def test_rejects_cells_with_a_non_string_item(self) -> None:
-        for index in range(len(self.VALID_CELLS)):
-            for item in (None, 123, b"bytes"):
-                cells: Any = self.VALID_CELLS[:index] + (item,) + self.VALID_CELLS[index + 1 :]
-                with (
-                    self.subTest(index=index, item=item),
-                    self.assertRaisesRegex(TypeError, rf"cells\[{index}\] must be a str, got"),
-                ):
-                    indicators.parse_network_observable(cells)
+    @pytest.mark.parametrize("item", (None, 123, b"bytes"))
+    @pytest.mark.parametrize("index", range(len(VALID_CELLS)))
+    def test_rejects_cells_with_a_non_string_item(self, index: int, item: Any) -> None:
+        cells: Any = self.VALID_CELLS[:index] + (item,) + self.VALID_CELLS[index + 1 :]
+        with pytest.raises(TypeError, match=rf"cells\[{index}\] must be a str, got"):
+            indicators.parse_network_observable(cells)
 
-    def test_rejects_cells_of_the_wrong_length(self) -> None:
-        for cells in ((), self.VALID_CELLS[:3], self.VALID_CELLS + ("extra",)):
-            with (
-                self.subTest(cells=cells),
-                self.assertRaisesRegex(ValueError, r"cells must have exactly 4 items, got"),
-            ):
-                indicators.parse_network_observable(cells)
+    @pytest.mark.parametrize(
+        "cells", ((), VALID_CELLS[:3], VALID_CELLS + ("extra",)), ids=("empty", "too few", "too many")
+    )
+    def test_rejects_cells_of_the_wrong_length(self, cells: tuple[str, ...]) -> None:
+        with pytest.raises(ValueError, match=r"cells must have exactly 4 items, got"):
+            indicators.parse_network_observable(cells)
 
     def test_raises_format_error_when_the_ioc_is_empty(self) -> None:
-        with self.assertRaisesRegex(IndicatorFormatError, r"ADMOYU.*IOC must not be empty"):
+        with pytest.raises(IndicatorFormatError, match=r"ADMOYU.*IOC must not be empty"):
             indicators.parse_network_observable(("ADMOYU", "URL", "", "context"))
 
     def test_raises_format_error_when_the_type_is_unknown(self) -> None:
-        with self.assertRaisesRegex(IndicatorFormatError, r"ADMOYU.*unknown network observable type 'Email'"):
+        with pytest.raises(IndicatorFormatError, match=r"ADMOYU.*unknown network observable type 'Email'"):
             indicators.parse_network_observable(("ADMOYU", "Email", "a[.]com", "context"))
 
     def test_raises_format_error_when_the_ioc_has_no_host(self) -> None:
-        with self.assertRaisesRegex(IndicatorFormatError, r"ADMOYU.*empty host"):
+        with pytest.raises(IndicatorFormatError, match=r"ADMOYU.*empty host"):
             indicators.parse_network_observable(("ADMOYU", "URL", "not-a-url", "context"))
 
-    def test_raises_format_error_when_the_port_is_out_of_range(self) -> None:
-        for ioc in ("a[.]com:0", "a[.]com:65536", "a[.]com:http"):
-            with (
-                self.subTest(ioc=ioc),
-                self.assertRaisesRegex(IndicatorFormatError, r"ADMOYU.*port.*between 1 and 65535"),
-            ):
-                indicators.parse_network_observable(("ADMOYU", "Host:port", ioc, "context"))
+    @pytest.mark.parametrize("ioc", ("a[.]com:0", "a[.]com:65536", "a[.]com:http"))
+    def test_raises_format_error_when_the_port_is_out_of_range(self, ioc: str) -> None:
+        with pytest.raises(IndicatorFormatError, match=r"ADMOYU.*port.*between 1 and 65535"):
+            indicators.parse_network_observable(("ADMOYU", "Host:port", ioc, "context"))
 
-    def test_raises_format_error_when_a_called_function_raises_format_error(self) -> None:
-        for callee_name in ("classify_network_observable_kind", "refang_indicator", "split_host_and_port"):
-            failure = IndicatorFormatError("callee failed")
-            with (
-                self.subTest(callee=callee_name),
-                mock.patch.object(indicators, callee_name, side_effect=failure),
-                self.assertRaisesRegex(IndicatorFormatError, r"ADMOYU.*callee failed") as raised,
-            ):
-                indicators.parse_network_observable(self.VALID_CELLS)
-            self.assertIs(raised.exception.__cause__, failure)
+    @pytest.mark.parametrize("callee_name", PARSE_NETWORK_OBSERVABLE_CALLEES)
+    def test_raises_format_error_when_a_called_function_raises_format_error(self, callee_name: str) -> None:
+        failure = IndicatorFormatError("callee failed")
+        with (
+            mock.patch.object(indicators, callee_name, side_effect=failure),
+            pytest.raises(IndicatorFormatError, match=r"ADMOYU.*callee failed") as raised,
+        ):
+            indicators.parse_network_observable(self.VALID_CELLS)
+        assert raised.value.__cause__ is failure
 
-    def test_raises_format_error_when_a_called_function_fails_unexpectedly(self) -> None:
-        for callee_name in ("classify_network_observable_kind", "refang_indicator", "split_host_and_port"):
-            with (
-                self.subTest(callee=callee_name),
-                mock.patch.object(indicators, callee_name, side_effect=UNEXPECTED_FAILURE),
-                self.assertRaisesRegex(IndicatorFormatError, r"unexpected failure.*ADMOYU.*callee crashed") as raised,
-            ):
-                indicators.parse_network_observable(self.VALID_CELLS)
-            self.assertIs(raised.exception.__cause__, UNEXPECTED_FAILURE)
+    @pytest.mark.parametrize("callee_name", PARSE_NETWORK_OBSERVABLE_CALLEES)
+    def test_raises_format_error_when_a_called_function_fails_unexpectedly(self, callee_name: str) -> None:
+        with (
+            mock.patch.object(indicators, callee_name, side_effect=UNEXPECTED_FAILURE),
+            pytest.raises(IndicatorFormatError, match=r"unexpected failure.*ADMOYU.*callee crashed") as raised,
+        ):
+            indicators.parse_network_observable(self.VALID_CELLS)
+        assert raised.value.__cause__ is UNEXPECTED_FAILURE
 
-    def test_returns_the_network_observable_for_each_type(self) -> None:
-        cases = (
+    @pytest.mark.parametrize(
+        ("cells", "expected"),
+        (
             (
                 ("Nexus", "Domain", "gitlab[.]paigod[.]work", "Plugin host"),
                 NetworkObservable(
@@ -430,7 +455,7 @@ class ParseNetworkObservableTest(unittest.TestCase):
                 ),
             ),
             (
-                self.VALID_CELLS,
+                VALID_CELLS,
                 NetworkObservable(
                     "ADMOYU",
                     NetworkObservableKind.URL,
@@ -462,308 +487,263 @@ class ParseNetworkObservableTest(unittest.TestCase):
                     None,
                 ),
             ),
-        )
-        for cells, expected in cases:
-            with self.subTest(type=cells[1]):
-                self.assertEqual(indicators.parse_network_observable(cells), expected)
+        ),
+        ids=("Domain", "Host:port", "IP", "URL", "URL with port", "URL pattern"),
+    )
+    def test_returns_the_network_observable_for_each_type(
+        self, cells: tuple[str, ...], expected: NetworkObservable
+    ) -> None:
+        assert indicators.parse_network_observable(cells) == expected
 
 
-class ValidateSha256HexTest(unittest.TestCase):
-    def test_rejects_value_that_is_not_a_string(self) -> None:
-        for value in NON_STRING_VALUES:
-            with self.subTest(value=value), self.assertRaisesRegex(TypeError, r"value must be a str, got"):
-                indicators.validate_sha256_hex(value, "context")
+class TestValidateSha256Hex:
+    @pytest.mark.parametrize("value", NON_STRING_VALUES)
+    def test_rejects_value_that_is_not_a_string(self, value: Any) -> None:
+        with pytest.raises(TypeError, match=r"value must be a str, got"):
+            indicators.validate_sha256_hex(value, "context")
 
-    def test_rejects_context_that_is_not_a_string(self) -> None:
-        for context in NON_STRING_VALUES:
-            with self.subTest(context=context), self.assertRaisesRegex(TypeError, r"context must be a str, got"):
-                indicators.validate_sha256_hex(SHA_A, context)
+    @pytest.mark.parametrize("context", NON_STRING_VALUES)
+    def test_rejects_context_that_is_not_a_string(self, context: Any) -> None:
+        with pytest.raises(TypeError, match=r"context must be a str, got"):
+            indicators.validate_sha256_hex(SHA_A, context)
 
     def test_rejects_empty_context(self) -> None:
-        with self.assertRaisesRegex(ValueError, r"context must not be empty"):
+        with pytest.raises(ValueError, match=r"context must not be empty"):
             indicators.validate_sha256_hex(SHA_A, "")
 
     def test_rejects_empty_value(self) -> None:
-        with self.assertRaisesRegex(IndicatorFormatError, r"my context.*64 lowercase hexadecimal.*''"):
+        with pytest.raises(IndicatorFormatError, match=r"my context.*64 lowercase hexadecimal.*''"):
             indicators.validate_sha256_hex("", "my context")
 
-    def test_raises_format_error_when_value_is_malformed(self) -> None:
-        malformed_values = {
-            "too short": "a" * 63,
-            "too long": "a" * 65,
-            "uppercase": "A" * 64,
-            "mixed case": "a" * 63 + "F",
-            "not hexadecimal": "g" * 64,
-            "trailing newline": SHA_A + "\n",
-            "leading space": " " + "a" * 63,
-            "non-ascii digits": "٠" * 64,
-            "prefixed": "0x" + "a" * 62,
-        }
-        for description, value in malformed_values.items():
-            with (
-                self.subTest(description=description),
-                self.assertRaisesRegex(IndicatorFormatError, r"SHA-256 of the thing.*64 lowercase hexadecimal"),
-            ):
-                indicators.validate_sha256_hex(value, "SHA-256 of the thing")
+    @pytest.mark.parametrize(
+        "value",
+        (
+            pytest.param("a" * 63, id="too short"),
+            pytest.param("a" * 65, id="too long"),
+            pytest.param("A" * 64, id="uppercase"),
+            pytest.param("a" * 63 + "F", id="mixed case"),
+            pytest.param("g" * 64, id="not hexadecimal"),
+            pytest.param(SHA_A + "\n", id="trailing newline"),
+            pytest.param(" " + "a" * 63, id="leading space"),
+            pytest.param("٠" * 64, id="non-ascii digits"),
+            pytest.param("0x" + "a" * 62, id="prefixed"),
+        ),
+    )
+    def test_raises_format_error_when_value_is_malformed(self, value: str) -> None:
+        with pytest.raises(IndicatorFormatError, match=r"SHA-256 of the thing.*64 lowercase hexadecimal"):
+            indicators.validate_sha256_hex(value, "SHA-256 of the thing")
 
-    def test_returns_the_value_when_it_is_64_lowercase_hex_characters(self) -> None:
-        for value in (SHA_A, "0123456789abcdef" * 4, "0" * 64):
-            with self.subTest(value=value):
-                self.assertEqual(indicators.validate_sha256_hex(value, "context"), value)
+    @pytest.mark.parametrize("value", (SHA_A, "0123456789abcdef" * 4, "0" * 64))
+    def test_returns_the_value_when_it_is_64_lowercase_hex_characters(self, value: str) -> None:
+        assert indicators.validate_sha256_hex(value, "context") == value
 
 
-class ClassifyCertificateRoleTest(unittest.TestCase):
-    def test_rejects_role_that_is_not_a_string(self) -> None:
-        for role in NON_STRING_VALUES:
-            with self.subTest(role=role), self.assertRaisesRegex(TypeError, r"role must be a str, got"):
-                indicators.classify_certificate_role(role)
+class TestClassifyCertificateRole:
+    @pytest.mark.parametrize("role", NON_STRING_VALUES)
+    def test_rejects_role_that_is_not_a_string(self, role: Any) -> None:
+        with pytest.raises(TypeError, match=r"role must be a str, got"):
+            indicators.classify_certificate_role(role)
 
     def test_rejects_empty_role(self) -> None:
-        with self.assertRaisesRegex(IndicatorFormatError, r"unknown certificate role ''"):
+        with pytest.raises(IndicatorFormatError, match=r"unknown certificate role ''"):
             indicators.classify_certificate_role("")
 
-    def test_raises_format_error_when_role_is_unknown(self) -> None:
-        for role in ("Unknown role", "nexus apk signer", " OTA ZIP cert", "Backup router TLS ", "Yoka"):
-            with (
-                self.subTest(role=role),
-                self.assertRaisesRegex(IndicatorFormatError, r"unknown certificate role .*Backup router TLS"),
-            ):
-                indicators.classify_certificate_role(role)
+    @pytest.mark.parametrize(
+        "role", ("Unknown role", "nexus apk signer", " OTA ZIP cert", "Backup router TLS ", "Yoka")
+    )
+    def test_raises_format_error_when_role_is_unknown(self, role: str) -> None:
+        with pytest.raises(IndicatorFormatError, match=r"unknown certificate role .*Backup router TLS"):
+            indicators.classify_certificate_role(role)
 
-    def test_returns_the_target_for_each_known_role(self) -> None:
-        expected_targets = {
-            "Backup router TLS": CertificateTarget.SERVER_TLS,
-            "Nexus APK signer": CertificateTarget.APK_SIGNER,
-            "Yoka app signer": CertificateTarget.APK_SIGNER,
-            "OTA ZIP cert": CertificateTarget.OTA,
-        }
-        for role, expected_target in expected_targets.items():
-            with self.subTest(role=role):
-                self.assertIs(indicators.classify_certificate_role(role), expected_target)
+    @pytest.mark.parametrize(("role", "expected_target"), KNOWN_CERTIFICATE_TARGETS.items())
+    def test_returns_the_target_for_each_known_role(self, role: str, expected_target: CertificateTarget) -> None:
+        assert indicators.classify_certificate_role(role) is expected_target
 
 
-class ParseSdkIdentifierTest(unittest.TestCase):
-    def test_rejects_cells_that_are_not_a_tuple(self) -> None:
-        for cells in NON_TUPLE_VALUES:
-            with self.subTest(cells=cells), self.assertRaisesRegex(TypeError, r"cells must be a tuple, got"):
-                indicators.parse_sdk_identifier(cells)
+class TestParseSdkIdentifier:
+    @pytest.mark.parametrize("cells", NON_TUPLE_VALUES)
+    def test_rejects_cells_that_are_not_a_tuple(self, cells: Any) -> None:
+        with pytest.raises(TypeError, match=r"cells must be a tuple, got"):
+            indicators.parse_sdk_identifier(cells)
 
-    def test_rejects_cells_with_a_non_string_item(self) -> None:
-        for item in NON_STRING_VALUES:
-            with self.subTest(item=item), self.assertRaisesRegex(TypeError, r"cells\[1\] must be a str, got"):
-                indicators.parse_sdk_identifier(("GetGrass", item))
+    @pytest.mark.parametrize("item", NON_STRING_VALUES)
+    def test_rejects_cells_with_a_non_string_item(self, item: Any) -> None:
+        with pytest.raises(TypeError, match=r"cells\[1\] must be a str, got"):
+            indicators.parse_sdk_identifier(("GetGrass", item))
 
-    def test_rejects_cells_of_the_wrong_length(self) -> None:
-        for cells in ((), ("GetGrass",), ("GetGrass", "id", "extra")):
-            with self.subTest(cells=cells), self.assertRaisesRegex(ValueError, r"cells must have exactly 2 items, got"):
-                indicators.parse_sdk_identifier(cells)
+    @pytest.mark.parametrize("cells", ((), ("GetGrass",), ("GetGrass", "id", "extra")))
+    def test_rejects_cells_of_the_wrong_length(self, cells: tuple[str, ...]) -> None:
+        with pytest.raises(ValueError, match=r"cells must have exactly 2 items, got"):
+            indicators.parse_sdk_identifier(cells)
 
     def test_rejects_empty_identifier(self) -> None:
-        with self.assertRaisesRegex(IndicatorFormatError, r"identifier.*GetGrass.*must not be empty"):
+        with pytest.raises(IndicatorFormatError, match=r"identifier.*GetGrass.*must not be empty"):
             indicators.parse_sdk_identifier(("GetGrass", ""))
 
-    def test_raises_format_error_when_identifier_is_not_ascii(self) -> None:
-        for identifier in ("café", "٠١", "id-–-dash"):
-            with (
-                self.subTest(identifier=identifier),
-                self.assertRaisesRegex(IndicatorFormatError, r"identifier.*GetGrass.*must be ASCII"),
-            ):
-                indicators.parse_sdk_identifier(("GetGrass", identifier))
+    @pytest.mark.parametrize("identifier", ("café", "٠١", "id-–-dash"))
+    def test_raises_format_error_when_identifier_is_not_ascii(self, identifier: str) -> None:
+        with pytest.raises(IndicatorFormatError, match=r"identifier.*GetGrass.*must be ASCII"):
+            indicators.parse_sdk_identifier(("GetGrass", identifier))
 
     def test_returns_the_sdk_identifier(self) -> None:
-        self.assertEqual(
-            indicators.parse_sdk_identifier(("Appsalt / Honeygain", "16418038f955f2a1c8d99d6d2efbf81b")),
-            SdkIdentifier(sdk="Appsalt / Honeygain", identifier="16418038f955f2a1c8d99d6d2efbf81b"),
+        assert indicators.parse_sdk_identifier(("Appsalt / Honeygain", "16418038f955f2a1c8d99d6d2efbf81b")) == (
+            SdkIdentifier(sdk="Appsalt / Honeygain", identifier="16418038f955f2a1c8d99d6d2efbf81b")
         )
 
 
-class ParseCertificateFingerprintTest(unittest.TestCase):
+class TestParseCertificateFingerprint:
     VALID_CELLS = ("Nexus APK signer", "SHA256", SHA_A, "VS development certificate")
 
-    def test_rejects_cells_that_are_not_a_tuple(self) -> None:
-        for cells in NON_TUPLE_VALUES:
-            with self.subTest(cells=cells), self.assertRaisesRegex(TypeError, r"cells must be a tuple, got"):
-                indicators.parse_certificate_fingerprint(cells)
+    @pytest.mark.parametrize("cells", NON_TUPLE_VALUES)
+    def test_rejects_cells_that_are_not_a_tuple(self, cells: Any) -> None:
+        with pytest.raises(TypeError, match=r"cells must be a tuple, got"):
+            indicators.parse_certificate_fingerprint(cells)
 
-    def test_rejects_cells_with_a_non_string_item(self) -> None:
-        for index in range(len(self.VALID_CELLS)):
-            for item in (None, 123, b"bytes"):
-                cells: Any = self.VALID_CELLS[:index] + (item,) + self.VALID_CELLS[index + 1 :]
-                with (
-                    self.subTest(index=index, item=item),
-                    self.assertRaisesRegex(TypeError, rf"cells\[{index}\] must be a str, got"),
-                ):
-                    indicators.parse_certificate_fingerprint(cells)
+    @pytest.mark.parametrize("item", (None, 123, b"bytes"))
+    @pytest.mark.parametrize("index", range(len(VALID_CELLS)))
+    def test_rejects_cells_with_a_non_string_item(self, index: int, item: Any) -> None:
+        cells: Any = self.VALID_CELLS[:index] + (item,) + self.VALID_CELLS[index + 1 :]
+        with pytest.raises(TypeError, match=rf"cells\[{index}\] must be a str, got"):
+            indicators.parse_certificate_fingerprint(cells)
 
-    def test_rejects_cells_of_the_wrong_length(self) -> None:
-        for cells in ((), self.VALID_CELLS[:3], self.VALID_CELLS + ("extra",)):
-            with (
-                self.subTest(cells=cells),
-                self.assertRaisesRegex(ValueError, r"cells must have exactly 4 items, got"),
-            ):
-                indicators.parse_certificate_fingerprint(cells)
+    @pytest.mark.parametrize(
+        "cells", ((), VALID_CELLS[:3], VALID_CELLS + ("extra",)), ids=("empty", "too few", "too many")
+    )
+    def test_rejects_cells_of_the_wrong_length(self, cells: tuple[str, ...]) -> None:
+        with pytest.raises(ValueError, match=r"cells must have exactly 4 items, got"):
+            indicators.parse_certificate_fingerprint(cells)
 
-    def test_raises_format_error_when_type_is_not_sha256(self) -> None:
-        for fingerprint_type in ("SHA1", "sha256", "SHA-256", ""):
-            cells = (self.VALID_CELLS[0], fingerprint_type, SHA_A, "context")
-            with (
-                self.subTest(fingerprint_type=fingerprint_type),
-                self.assertRaisesRegex(IndicatorFormatError, r"type must be 'SHA256'.*Nexus APK signer"),
-            ):
-                indicators.parse_certificate_fingerprint(cells)
+    @pytest.mark.parametrize("fingerprint_type", ("SHA1", "sha256", "SHA-256", ""))
+    def test_raises_format_error_when_type_is_not_sha256(self, fingerprint_type: str) -> None:
+        cells = (self.VALID_CELLS[0], fingerprint_type, SHA_A, "context")
+        with pytest.raises(IndicatorFormatError, match=r"type must be 'SHA256'.*Nexus APK signer"):
+            indicators.parse_certificate_fingerprint(cells)
 
     def test_raises_format_error_when_role_is_unknown(self) -> None:
         cells = ("Brand new role", "SHA256", SHA_A, "context")
-        with self.assertRaisesRegex(IndicatorFormatError, r"Brand new role"):
+        with pytest.raises(IndicatorFormatError, match=r"Brand new role"):
             indicators.parse_certificate_fingerprint(cells)
 
     def test_raises_format_error_when_fingerprint_is_malformed(self) -> None:
         cells = ("OTA ZIP cert", "SHA256", "A" * 64, "context")
-        with self.assertRaisesRegex(IndicatorFormatError, r"OTA ZIP cert.*64 lowercase hexadecimal"):
+        with pytest.raises(IndicatorFormatError, match=r"OTA ZIP cert.*64 lowercase hexadecimal"):
             indicators.parse_certificate_fingerprint(cells)
 
-    def test_raises_format_error_when_a_called_function_raises_format_error(self) -> None:
-        for callee_name in ("classify_certificate_role", "validate_sha256_hex"):
-            failure = IndicatorFormatError("callee failed")
-            with (
-                self.subTest(callee=callee_name),
-                mock.patch.object(indicators, callee_name, side_effect=failure),
-                self.assertRaisesRegex(IndicatorFormatError, r"Nexus APK signer.*callee failed") as raised,
-            ):
-                indicators.parse_certificate_fingerprint(self.VALID_CELLS)
-            self.assertIs(raised.exception.__cause__, failure)
+    @pytest.mark.parametrize("callee_name", PARSE_CERTIFICATE_FINGERPRINT_CALLEES)
+    def test_raises_format_error_when_a_called_function_raises_format_error(self, callee_name: str) -> None:
+        failure = IndicatorFormatError("callee failed")
+        with (
+            mock.patch.object(indicators, callee_name, side_effect=failure),
+            pytest.raises(IndicatorFormatError, match=r"Nexus APK signer.*callee failed") as raised,
+        ):
+            indicators.parse_certificate_fingerprint(self.VALID_CELLS)
+        assert raised.value.__cause__ is failure
 
-    def test_raises_format_error_when_a_called_function_fails_unexpectedly(self) -> None:
-        for callee_name in ("classify_certificate_role", "validate_sha256_hex"):
-            with (
-                self.subTest(callee=callee_name),
-                mock.patch.object(indicators, callee_name, side_effect=UNEXPECTED_FAILURE),
-                self.assertRaisesRegex(
-                    IndicatorFormatError, r"unexpected failure.*Nexus APK signer.*callee crashed"
-                ) as raised,
-            ):
-                indicators.parse_certificate_fingerprint(self.VALID_CELLS)
-            self.assertIs(raised.exception.__cause__, UNEXPECTED_FAILURE)
+    @pytest.mark.parametrize("callee_name", PARSE_CERTIFICATE_FINGERPRINT_CALLEES)
+    def test_raises_format_error_when_a_called_function_fails_unexpectedly(self, callee_name: str) -> None:
+        with (
+            mock.patch.object(indicators, callee_name, side_effect=UNEXPECTED_FAILURE),
+            pytest.raises(
+                IndicatorFormatError, match=r"unexpected failure.*Nexus APK signer.*callee crashed"
+            ) as raised,
+        ):
+            indicators.parse_certificate_fingerprint(self.VALID_CELLS)
+        assert raised.value.__cause__ is UNEXPECTED_FAILURE
 
-    def test_returns_the_certificate_fingerprint_with_its_target(self) -> None:
-        expected_targets = {
-            "Backup router TLS": CertificateTarget.SERVER_TLS,
-            "Nexus APK signer": CertificateTarget.APK_SIGNER,
-            "Yoka app signer": CertificateTarget.APK_SIGNER,
-            "OTA ZIP cert": CertificateTarget.OTA,
-        }
-        for role, expected_target in expected_targets.items():
-            with self.subTest(role=role):
-                self.assertEqual(
-                    indicators.parse_certificate_fingerprint((role, "SHA256", SHA_A, "some context")),
-                    CertificateFingerprint(role=role, target=expected_target, sha256=SHA_A, context="some context"),
-                )
+    @pytest.mark.parametrize(("role", "expected_target"), KNOWN_CERTIFICATE_TARGETS.items())
+    def test_returns_the_certificate_fingerprint_with_its_target(
+        self, role: str, expected_target: CertificateTarget
+    ) -> None:
+        assert indicators.parse_certificate_fingerprint((role, "SHA256", SHA_A, "some context")) == (
+            CertificateFingerprint(role=role, target=expected_target, sha256=SHA_A, context="some context")
+        )
 
 
-class ParseFileObservableTest(unittest.TestCase):
+class TestParseFileObservable:
     VALID_CELLS = ("com.abc.nexus", "1.4.6", "2025-03-12", SHA_A, "Nexus host.")
 
-    def test_rejects_cells_that_are_not_a_tuple(self) -> None:
-        for cells in NON_TUPLE_VALUES:
-            with self.subTest(cells=cells), self.assertRaisesRegex(TypeError, r"cells must be a tuple, got"):
-                indicators.parse_file_observable(cells)
+    @pytest.mark.parametrize("cells", NON_TUPLE_VALUES)
+    def test_rejects_cells_that_are_not_a_tuple(self, cells: Any) -> None:
+        with pytest.raises(TypeError, match=r"cells must be a tuple, got"):
+            indicators.parse_file_observable(cells)
 
-    def test_rejects_cells_with_a_non_string_item(self) -> None:
-        for index in range(len(self.VALID_CELLS)):
-            for item in (None, 123, b"bytes"):
-                cells: Any = self.VALID_CELLS[:index] + (item,) + self.VALID_CELLS[index + 1 :]
-                with (
-                    self.subTest(index=index, item=item),
-                    self.assertRaisesRegex(TypeError, rf"cells\[{index}\] must be a str, got"),
-                ):
-                    indicators.parse_file_observable(cells)
+    @pytest.mark.parametrize("item", (None, 123, b"bytes"))
+    @pytest.mark.parametrize("index", range(len(VALID_CELLS)))
+    def test_rejects_cells_with_a_non_string_item(self, index: int, item: Any) -> None:
+        cells: Any = self.VALID_CELLS[:index] + (item,) + self.VALID_CELLS[index + 1 :]
+        with pytest.raises(TypeError, match=rf"cells\[{index}\] must be a str, got"):
+            indicators.parse_file_observable(cells)
 
-    def test_rejects_cells_of_the_wrong_length(self) -> None:
-        for cells in ((), self.VALID_CELLS[:4], self.VALID_CELLS + ("extra",)):
-            with (
-                self.subTest(cells=cells),
-                self.assertRaisesRegex(ValueError, r"cells must have exactly 5 items, got"),
-            ):
-                indicators.parse_file_observable(cells)
+    @pytest.mark.parametrize(
+        "cells", ((), VALID_CELLS[:4], VALID_CELLS + ("extra",)), ids=("empty", "too few", "too many")
+    )
+    def test_rejects_cells_of_the_wrong_length(self, cells: tuple[str, ...]) -> None:
+        with pytest.raises(ValueError, match=r"cells must have exactly 5 items, got"):
+            indicators.parse_file_observable(cells)
 
-    def test_raises_format_error_when_sha256_is_malformed(self) -> None:
-        for sha256 in ("", "a" * 63, "A" * 64, "z" * 64):
-            cells = self.VALID_CELLS[:3] + (sha256, "Nexus host.")
-            with (
-                self.subTest(sha256=sha256),
-                self.assertRaisesRegex(IndicatorFormatError, r"com\.abc\.nexus.*64 lowercase hexadecimal"),
-            ):
-                indicators.parse_file_observable(cells)
+    @pytest.mark.parametrize("sha256", ("", "a" * 63, "A" * 64, "z" * 64))
+    def test_raises_format_error_when_sha256_is_malformed(self, sha256: str) -> None:
+        cells = self.VALID_CELLS[:3] + (sha256, "Nexus host.")
+        with pytest.raises(IndicatorFormatError, match=r"com\.abc\.nexus.*64 lowercase hexadecimal"):
+            indicators.parse_file_observable(cells)
 
     def test_raises_format_error_when_validate_sha256_hex_raises_format_error(self) -> None:
         failure = IndicatorFormatError("callee failed")
         with (
             mock.patch.object(indicators, "validate_sha256_hex", side_effect=failure),
-            self.assertRaisesRegex(IndicatorFormatError, r"com\.abc\.nexus.*callee failed") as raised,
+            pytest.raises(IndicatorFormatError, match=r"com\.abc\.nexus.*callee failed") as raised,
         ):
             indicators.parse_file_observable(self.VALID_CELLS)
-        self.assertIs(raised.exception.__cause__, failure)
+        assert raised.value.__cause__ is failure
 
     def test_raises_format_error_when_validate_sha256_hex_fails_unexpectedly(self) -> None:
         with (
             mock.patch.object(indicators, "validate_sha256_hex", side_effect=UNEXPECTED_FAILURE),
-            self.assertRaisesRegex(
-                IndicatorFormatError, r"unexpected failure.*com\.abc\.nexus.*callee crashed"
-            ) as raised,
+            pytest.raises(IndicatorFormatError, match=r"unexpected failure.*com\.abc\.nexus.*callee crashed") as raised,
         ):
             indicators.parse_file_observable(self.VALID_CELLS)
-        self.assertIs(raised.exception.__cause__, UNEXPECTED_FAILURE)
+        assert raised.value.__cause__ is UNEXPECTED_FAILURE
 
     def test_returns_the_file_observable(self) -> None:
-        self.assertEqual(
-            indicators.parse_file_observable(self.VALID_CELLS),
-            FileObservable(
-                filename="com.abc.nexus",
-                version="1.4.6",
-                first_seen="2025-03-12",
-                sha256=SHA_A,
-                description="Nexus host.",
-            ),
+        assert indicators.parse_file_observable(self.VALID_CELLS) == FileObservable(
+            filename="com.abc.nexus",
+            version="1.4.6",
+            first_seen="2025-03-12",
+            sha256=SHA_A,
+            description="Nexus host.",
         )
 
     def test_returns_placeholder_values_unchanged(self) -> None:
         observable = indicators.parse_file_observable(("airship", "N/A", "N/A", SHA_B, "Agent."))
-        self.assertEqual((observable.version, observable.first_seen), ("N/A", "N/A"))
+        assert (observable.version, observable.first_seen) == ("N/A", "N/A")
 
 
-class SelectPackageNamesTest(unittest.TestCase):
+class TestSelectPackageNames:
     @staticmethod
     def build_observable(filename: Any) -> FileObservable:
         return FileObservable(filename=filename, version="v", first_seen="d", sha256=SHA_A, description="x")
 
-    def test_rejects_observables_that_are_not_a_tuple(self) -> None:
-        not_tuples: tuple[Any, ...] = (None, 123, "string", [FileObservable("a.b", "v", "d", SHA_A, "x")], frozenset())
-        for observables in not_tuples:
-            with (
-                self.subTest(observables=observables),
-                self.assertRaisesRegex(TypeError, r"observables must be a tuple, got"),
-            ):
-                indicators.select_package_names(observables)
+    @pytest.mark.parametrize(
+        "observables",
+        (None, 123, "string", [FileObservable("a.b", "v", "d", SHA_A, "x")], frozenset()),
+        ids=("None", "int", "str", "list", "frozenset"),
+    )
+    def test_rejects_observables_that_are_not_a_tuple(self, observables: Any) -> None:
+        with pytest.raises(TypeError, match=r"observables must be a tuple, got"):
+            indicators.select_package_names(observables)
 
-    def test_rejects_observables_with_an_item_that_is_not_a_file_observable(self) -> None:
-        wrong_items: tuple[Any, ...] = ("com.abc.nexus", None, 123, SdkIdentifier("s", "i"))
-        for item in wrong_items:
-            with (
-                self.subTest(item=item),
-                self.assertRaisesRegex(TypeError, r"observables\[1\] must be a FileObservable, got"),
-            ):
-                indicators.select_package_names((self.build_observable("com.abc.nexus"), item))
+    @pytest.mark.parametrize("item", ("com.abc.nexus", None, 123, SdkIdentifier("s", "i")))
+    def test_rejects_observables_with_an_item_that_is_not_a_file_observable(self, item: Any) -> None:
+        with pytest.raises(TypeError, match=r"observables\[1\] must be a FileObservable, got"):
+            indicators.select_package_names((self.build_observable("com.abc.nexus"), item))
 
-    def test_raises_type_error_when_an_observable_filename_is_not_a_string(self) -> None:
-        for filename in (None, 123, b"com.abc.nexus"):
-            with (
-                self.subTest(filename=filename),
-                self.assertRaisesRegex(TypeError, r"observables\[0\]\.filename must be a str, got"),
-            ):
-                indicators.select_package_names((self.build_observable(filename),))
+    @pytest.mark.parametrize("filename", (None, 123, b"com.abc.nexus"))
+    def test_raises_type_error_when_an_observable_filename_is_not_a_string(self, filename: Any) -> None:
+        with pytest.raises(TypeError, match=r"observables\[0\]\.filename must be a str, got"):
+            indicators.select_package_names((self.build_observable(filename),))
 
     def test_returns_an_empty_set_for_no_observables(self) -> None:
-        self.assertEqual(indicators.select_package_names(()), frozenset())
+        assert indicators.select_package_names(()) == frozenset()
 
     def test_returns_only_filenames_that_are_package_names(self) -> None:
         filenames = (
@@ -791,424 +771,366 @@ class SelectPackageNamesTest(unittest.TestCase):
             "",
         )
         selected = indicators.select_package_names(tuple(self.build_observable(filename) for filename in filenames))
-        self.assertEqual(selected, frozenset({"com.abc.nexus", "x.cpe", "com.oemservice", "a_b.c1_d.e2"}))
+        assert selected == frozenset({"com.abc.nexus", "x.cpe", "com.oemservice", "a_b.c1_d.e2"})
 
     def test_returns_a_frozenset(self) -> None:
-        self.assertIsInstance(indicators.select_package_names((self.build_observable("x.cpe"),)), frozenset)
+        assert isinstance(indicators.select_package_names((self.build_observable("x.cpe"),)), frozenset)
 
 
-class ExtractMarkdownTableTest(unittest.TestCase):
-    def test_rejects_markdown_text_that_is_not_a_string(self) -> None:
-        for markdown_text in NON_STRING_VALUES:
-            with (
-                self.subTest(markdown_text=markdown_text),
-                self.assertRaisesRegex(TypeError, r"markdown_text must be a str, got"),
-            ):
-                indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
+class TestExtractMarkdownTable:
+    @pytest.mark.parametrize("markdown_text", NON_STRING_VALUES)
+    def test_rejects_markdown_text_that_is_not_a_string(self, markdown_text: Any) -> None:
+        with pytest.raises(TypeError, match=r"markdown_text must be a str, got"):
+            indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
 
     def test_rejects_empty_markdown_text(self) -> None:
-        with self.assertRaisesRegex(ValueError, r"markdown_text must not be empty"):
+        with pytest.raises(ValueError, match=r"markdown_text must not be empty"):
             indicators.extract_markdown_table("", "Things", TABLE_COLUMNS)
 
-    def test_rejects_heading_that_is_not_a_string(self) -> None:
-        for heading in NON_STRING_VALUES:
-            with self.subTest(heading=heading), self.assertRaisesRegex(TypeError, r"heading must be a str, got"):
-                indicators.extract_markdown_table(TABLE_MARKDOWN, heading, TABLE_COLUMNS)
+    @pytest.mark.parametrize("heading", NON_STRING_VALUES)
+    def test_rejects_heading_that_is_not_a_string(self, heading: Any) -> None:
+        with pytest.raises(TypeError, match=r"heading must be a str, got"):
+            indicators.extract_markdown_table(TABLE_MARKDOWN, heading, TABLE_COLUMNS)
 
     def test_rejects_empty_heading(self) -> None:
-        with self.assertRaisesRegex(ValueError, r"heading must not be empty"):
+        with pytest.raises(ValueError, match=r"heading must not be empty"):
             indicators.extract_markdown_table(TABLE_MARKDOWN, "", TABLE_COLUMNS)
 
-    def test_rejects_expected_columns_that_are_not_a_tuple(self) -> None:
-        for expected_columns in NON_TUPLE_VALUES:
-            with (
-                self.subTest(expected_columns=expected_columns),
-                self.assertRaisesRegex(TypeError, r"expected_columns must be a tuple, got"),
-            ):
-                indicators.extract_markdown_table(TABLE_MARKDOWN, "Things", expected_columns)
+    @pytest.mark.parametrize("expected_columns", NON_TUPLE_VALUES)
+    def test_rejects_expected_columns_that_are_not_a_tuple(self, expected_columns: Any) -> None:
+        with pytest.raises(TypeError, match=r"expected_columns must be a tuple, got"):
+            indicators.extract_markdown_table(TABLE_MARKDOWN, "Things", expected_columns)
 
     def test_rejects_empty_expected_columns(self) -> None:
-        with self.assertRaisesRegex(ValueError, r"expected_columns must not be empty"):
+        with pytest.raises(ValueError, match=r"expected_columns must not be empty"):
             indicators.extract_markdown_table(TABLE_MARKDOWN, "Things", ())
 
-    def test_rejects_expected_columns_with_a_non_string_item(self) -> None:
-        for item in NON_STRING_VALUES:
-            with (
-                self.subTest(item=item),
-                self.assertRaisesRegex(TypeError, r"expected_columns\[1\] must be a str, got"),
-            ):
-                indicators.extract_markdown_table(TABLE_MARKDOWN, "Things", ("Name", item))
+    @pytest.mark.parametrize("item", NON_STRING_VALUES)
+    def test_rejects_expected_columns_with_a_non_string_item(self, item: Any) -> None:
+        with pytest.raises(TypeError, match=r"expected_columns\[1\] must be a str, got"):
+            indicators.extract_markdown_table(TABLE_MARKDOWN, "Things", ("Name", item))
 
     def test_raises_format_error_when_heading_is_missing(self) -> None:
-        with self.assertRaisesRegex(IndicatorFormatError, r"heading '## Missing' not found"):
+        with pytest.raises(IndicatorFormatError, match=r"heading '## Missing' not found"):
             indicators.extract_markdown_table(TABLE_MARKDOWN, "Missing", TABLE_COLUMNS)
 
-    def test_raises_format_error_when_heading_is_not_level_two(self) -> None:
-        for line in ("# Things", "### Things", "Things", "## Things and more", "##Things"):
-            markdown_text = f"{line}\n\n| Name | Value |\n| --- | --- |\n| a | 1 |\n"
-            with (
-                self.subTest(line=line),
-                self.assertRaisesRegex(IndicatorFormatError, r"heading '## Things' not found"),
-            ):
-                indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
+    @pytest.mark.parametrize("line", ("# Things", "### Things", "Things", "## Things and more", "##Things"))
+    def test_raises_format_error_when_heading_is_not_level_two(self, line: str) -> None:
+        markdown_text = f"{line}\n\n| Name | Value |\n| --- | --- |\n| a | 1 |\n"
+        with pytest.raises(IndicatorFormatError, match=r"heading '## Things' not found"):
+            indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
 
     def test_raises_format_error_when_heading_appears_more_than_once(self) -> None:
-        with self.assertRaisesRegex(IndicatorFormatError, r"heading '## Things' appears 2 times"):
+        with pytest.raises(IndicatorFormatError, match=r"heading '## Things' appears 2 times"):
             indicators.extract_markdown_table(TABLE_MARKDOWN + "\n## Things\n", "Things", TABLE_COLUMNS)
 
     def test_raises_format_error_when_another_heading_follows_before_any_table(self) -> None:
         markdown_text = "## Things\n\nJust prose.\n\n## After\n\n| Name | Value |\n| --- | --- |\n| z | 9 |\n"
-        with self.assertRaisesRegex(IndicatorFormatError, r"no table under heading '## Things'"):
+        with pytest.raises(IndicatorFormatError, match=r"no table under heading '## Things'"):
             indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
 
     def test_raises_format_error_when_text_ends_before_any_table(self) -> None:
-        with self.assertRaisesRegex(IndicatorFormatError, r"no table under heading '## Things'"):
+        with pytest.raises(IndicatorFormatError, match=r"no table under heading '## Things'"):
             indicators.extract_markdown_table("## Things\n\nJust prose.\n", "Things", TABLE_COLUMNS)
 
-    def test_raises_format_error_when_header_differs_from_expected_columns(self) -> None:
-        headers = {
-            "renamed column": "| Name | Amount |",
-            "reordered columns": "| Value | Name |",
-            "extra column": "| Name | Value | Extra |",
-            "missing column": "| Name |",
-            "different case": "| name | value |",
-        }
-        for description, header in headers.items():
-            markdown_text = f"## Things\n\n{header}\n| --- | --- |\n| a | 1 |\n"
-            with (
-                self.subTest(description=description),
-                self.assertRaisesRegex(IndicatorFormatError, r"header row.*does not match expected columns"),
-            ):
-                indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
+    @pytest.mark.parametrize(
+        "header",
+        (
+            pytest.param("| Name | Amount |", id="renamed column"),
+            pytest.param("| Value | Name |", id="reordered columns"),
+            pytest.param("| Name | Value | Extra |", id="extra column"),
+            pytest.param("| Name |", id="missing column"),
+            pytest.param("| name | value |", id="different case"),
+        ),
+    )
+    def test_raises_format_error_when_header_differs_from_expected_columns(self, header: str) -> None:
+        markdown_text = f"## Things\n\n{header}\n| --- | --- |\n| a | 1 |\n"
+        with pytest.raises(IndicatorFormatError, match=r"header row.*does not match expected columns"):
+            indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
 
-    def test_raises_format_error_when_separator_row_is_missing(self) -> None:
-        texts = {
-            "data row follows header": "## Things\n\n| Name | Value |\n| a | 1 |\n",
-            "text ends after header": "## Things\n\n| Name | Value |\n",
-            "blank line follows header": "## Things\n\n| Name | Value |\n\n| --- | --- |\n| a | 1 |\n",
-        }
-        for description, markdown_text in texts.items():
-            with (
-                self.subTest(description=description),
-                self.assertRaisesRegex(IndicatorFormatError, r"separator row.*missing"),
-            ):
-                indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
+    @pytest.mark.parametrize(
+        "markdown_text",
+        (
+            pytest.param("## Things\n\n| Name | Value |\n| a | 1 |\n", id="data row follows header"),
+            pytest.param("## Things\n\n| Name | Value |\n", id="text ends after header"),
+            pytest.param("## Things\n\n| Name | Value |\n\n| --- | --- |\n| a | 1 |\n", id="blank line follows header"),
+        ),
+    )
+    def test_raises_format_error_when_separator_row_is_missing(self, markdown_text: str) -> None:
+        with pytest.raises(IndicatorFormatError, match=r"separator row.*missing"):
+            indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
 
-    def test_raises_format_error_when_separator_row_has_the_wrong_number_of_cells(self) -> None:
-        for separator in ("| --- |", "| --- | --- | --- |"):
-            markdown_text = f"## Things\n\n| Name | Value |\n{separator}\n| a | 1 |\n"
-            with (
-                self.subTest(separator=separator),
-                self.assertRaisesRegex(IndicatorFormatError, r"separator row.*missing"),
-            ):
-                indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
+    @pytest.mark.parametrize("separator", ("| --- |", "| --- | --- | --- |"))
+    def test_raises_format_error_when_separator_row_has_the_wrong_number_of_cells(self, separator: str) -> None:
+        markdown_text = f"## Things\n\n| Name | Value |\n{separator}\n| a | 1 |\n"
+        with pytest.raises(IndicatorFormatError, match=r"separator row.*missing"):
+            indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
 
-    def test_raises_format_error_when_a_row_has_the_wrong_number_of_cells(self) -> None:
-        rows = {"too few": "| a |", "too many": "| a | 1 | extra |", "empty": "||"}
-        for description, row in rows.items():
-            markdown_text = f"## Things\n\n| Name | Value |\n| --- | --- |\n| a | 1 |\n{row}\n"
-            with (
-                self.subTest(description=description),
-                self.assertRaisesRegex(IndicatorFormatError, r"data row 2.*expected 2 cells"),
-            ):
-                indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
+    @pytest.mark.parametrize("row", ("| a |", "| a | 1 | extra |", "||"), ids=("too few", "too many", "empty"))
+    def test_raises_format_error_when_a_row_has_the_wrong_number_of_cells(self, row: str) -> None:
+        markdown_text = f"## Things\n\n| Name | Value |\n| --- | --- |\n| a | 1 |\n{row}\n"
+        with pytest.raises(IndicatorFormatError, match=r"data row 2.*expected 2 cells"):
+            indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
 
     def test_raises_format_error_when_a_row_has_an_escaped_pipe(self) -> None:
         markdown_text = "## Things\n\n| Name | Value |\n| --- | --- |\n| a \\| b | 1 |\n"
-        with self.assertRaisesRegex(IndicatorFormatError, r"data row 1.*expected 2 cells"):
+        with pytest.raises(IndicatorFormatError, match=r"data row 1.*expected 2 cells"):
             indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
 
     def test_raises_format_error_when_a_row_lacks_the_closing_pipe(self) -> None:
         markdown_text = "## Things\n\n| Name | Value |\n| --- | --- |\n| a | 1\n"
-        with self.assertRaisesRegex(IndicatorFormatError, r"does not end with '\|'"):
+        with pytest.raises(IndicatorFormatError, match=r"does not end with '\|'"):
             indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
 
     def test_raises_format_error_when_table_has_no_data_rows(self) -> None:
         markdown_text = "## Things\n\n| Name | Value |\n| --- | --- |\n\n## After\n"
-        with self.assertRaisesRegex(IndicatorFormatError, r"no data rows"):
+        with pytest.raises(IndicatorFormatError, match=r"no data rows"):
             indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS)
 
     def test_returns_the_data_rows_under_the_heading(self) -> None:
-        self.assertEqual(
-            indicators.extract_markdown_table(TABLE_MARKDOWN, "Things", TABLE_COLUMNS),
-            [("a", "1"), ("b", "2")],
-        )
+        assert indicators.extract_markdown_table(TABLE_MARKDOWN, "Things", TABLE_COLUMNS) == [("a", "1"), ("b", "2")]
 
     def test_returns_the_rows_of_a_later_table_under_its_own_heading(self) -> None:
-        self.assertEqual(indicators.extract_markdown_table(TABLE_MARKDOWN, "After", TABLE_COLUMNS), [("z", "9")])
+        assert indicators.extract_markdown_table(TABLE_MARKDOWN, "After", TABLE_COLUMNS) == [("z", "9")]
 
     def test_returns_rows_when_the_table_ends_the_text_without_a_newline(self) -> None:
-        self.assertEqual(
-            indicators.extract_markdown_table(TABLE_MARKDOWN.rstrip("\n"), "After", TABLE_COLUMNS),
-            [("z", "9")],
-        )
+        assert indicators.extract_markdown_table(TABLE_MARKDOWN.rstrip("\n"), "After", TABLE_COLUMNS) == [("z", "9")]
 
     def test_returns_rows_for_windows_line_endings(self) -> None:
-        self.assertEqual(
-            indicators.extract_markdown_table(TABLE_MARKDOWN.replace("\n", "\r\n"), "Things", TABLE_COLUMNS),
-            [("a", "1"), ("b", "2")],
-        )
+        assert indicators.extract_markdown_table(TABLE_MARKDOWN.replace("\n", "\r\n"), "Things", TABLE_COLUMNS) == [
+            ("a", "1"),
+            ("b", "2"),
+        ]
 
     def test_returns_rows_when_the_separator_uses_alignment_colons(self) -> None:
         markdown_text = "## Things\n\n| Name | Value |\n| :--- | ---: |\n| a | 1 |\n"
-        self.assertEqual(indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS), [("a", "1")])
+        assert indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS) == [("a", "1")]
 
     def test_returns_stripped_cells_and_keeps_empty_cells(self) -> None:
         markdown_text = "## Things   \n\n|Name|  Value  |\n|---|---|\n|  a  ||\n"
-        self.assertEqual(indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS), [("a", "")])
+        assert indicators.extract_markdown_table(markdown_text, "Things", TABLE_COLUMNS) == [("a", "")]
 
     def test_returns_rows_when_a_single_column_is_expected(self) -> None:
         markdown_text = "## Things\n\n| Name |\n| --- |\n| a |\n"
-        self.assertEqual(indicators.extract_markdown_table(markdown_text, "Things", ("Name",)), [("a",)])
+        assert indicators.extract_markdown_table(markdown_text, "Things", ("Name",)) == [("a",)]
 
 
-class ParseIndicatorsTest(unittest.TestCase):
-    def test_rejects_markdown_text_that_is_not_a_string(self) -> None:
-        for markdown_text in NON_STRING_VALUES:
-            with (
-                self.subTest(markdown_text=markdown_text),
-                self.assertRaisesRegex(TypeError, r"markdown_text must be a str, got"),
-            ):
-                indicators.parse_indicators(markdown_text)
+class TestParseIndicators:
+    @pytest.mark.parametrize("markdown_text", NON_STRING_VALUES)
+    def test_rejects_markdown_text_that_is_not_a_string(self, markdown_text: Any) -> None:
+        with pytest.raises(TypeError, match=r"markdown_text must be a str, got"):
+            indicators.parse_indicators(markdown_text)
 
-    def test_rejects_empty_or_blank_markdown_text(self) -> None:
-        for markdown_text in ("", "   ", "\n\n", "\t \r\n"):
-            with (
-                self.subTest(markdown_text=markdown_text),
-                self.assertRaisesRegex(ValueError, r"indicator file is empty"),
-            ):
-                indicators.parse_indicators(markdown_text)
+    @pytest.mark.parametrize("markdown_text", BLANK_MARKDOWN_TEXTS)
+    def test_rejects_empty_or_blank_markdown_text(self, markdown_text: str) -> None:
+        with pytest.raises(ValueError, match=r"indicator file is empty"):
+            indicators.parse_indicators(markdown_text)
 
-    def test_raises_format_error_when_the_markdown_text_is_empty_or_blank(self) -> None:
-        for markdown_text in ("", "   ", "\n\n", "\t \r\n"):
-            with (
-                self.subTest(markdown_text=markdown_text),
-                self.assertRaisesRegex(IndicatorFormatError, r"indicator file is empty"),
-            ):
-                indicators.parse_indicators(markdown_text)
+    @pytest.mark.parametrize("markdown_text", BLANK_MARKDOWN_TEXTS)
+    def test_raises_format_error_when_the_markdown_text_is_empty_or_blank(self, markdown_text: str) -> None:
+        with pytest.raises(IndicatorFormatError, match=r"indicator file is empty"):
+            indicators.parse_indicators(markdown_text)
 
-    def test_raises_format_error_when_a_table_is_missing(self) -> None:
-        for heading in ("File Observables", "Certificate Fingerprints", "Network Observables", "SDK Identifiers"):
-            with (
-                self.subTest(heading=heading),
-                self.assertRaisesRegex(IndicatorFormatError, rf"cannot parse indicators.*'## {heading}' not found"),
-            ):
-                indicators.parse_indicators(VALID_MARKDOWN.replace(f"## {heading}", "## Renamed"))
+    @pytest.mark.parametrize(
+        "heading", ("File Observables", "Certificate Fingerprints", "Network Observables", "SDK Identifiers")
+    )
+    def test_raises_format_error_when_a_table_is_missing(self, heading: str) -> None:
+        with pytest.raises(IndicatorFormatError, match=rf"cannot parse indicators.*'## {heading}' not found"):
+            indicators.parse_indicators(VALID_MARKDOWN.replace(f"## {heading}", "## Renamed"))
 
-    def test_raises_format_error_when_a_row_is_malformed(self) -> None:
-        malformed_texts = {
-            "file observable hash": VALID_MARKDOWN.replace(SHA_A, "A" * 64),
-            "certificate role": VALID_MARKDOWN.replace("Nexus APK signer", "Mystery signer"),
-            "certificate type": VALID_MARKDOWN.replace("| SHA256 |", "| SHA1 |"),
-            "sdk identifier": VALID_MARKDOWN.replace("011655a0-5d06-4b43-8cc3-0dd659406a18", "café"),
-            "network observable type": VALID_MARKDOWN.replace("| Domain |", "| Mystery |"),
-            "network observable port": VALID_MARKDOWN.replace(":22345", ":70000"),
-            "network observable header": VALID_MARKDOWN.replace("| Artifact / Component |", "| Component |"),
-        }
-        for description, markdown_text in malformed_texts.items():
-            with (
-                self.subTest(description=description),
-                self.assertRaisesRegex(IndicatorFormatError, r"cannot parse indicators"),
-            ):
-                indicators.parse_indicators(markdown_text)
+    @pytest.mark.parametrize(
+        "markdown_text",
+        (
+            pytest.param(VALID_MARKDOWN.replace(SHA_A, "A" * 64), id="file observable hash"),
+            pytest.param(VALID_MARKDOWN.replace("Nexus APK signer", "Mystery signer"), id="certificate role"),
+            pytest.param(VALID_MARKDOWN.replace("| SHA256 |", "| SHA1 |"), id="certificate type"),
+            pytest.param(VALID_MARKDOWN.replace("011655a0-5d06-4b43-8cc3-0dd659406a18", "café"), id="sdk identifier"),
+            pytest.param(VALID_MARKDOWN.replace("| Domain |", "| Mystery |"), id="network observable type"),
+            pytest.param(VALID_MARKDOWN.replace(":22345", ":70000"), id="network observable port"),
+            pytest.param(
+                VALID_MARKDOWN.replace("| Artifact / Component |", "| Component |"), id="network observable header"
+            ),
+        ),
+    )
+    def test_raises_format_error_when_a_row_is_malformed(self, markdown_text: str) -> None:
+        with pytest.raises(IndicatorFormatError, match=r"cannot parse indicators"):
+            indicators.parse_indicators(markdown_text)
 
     def test_raises_format_error_when_file_observables_share_a_sha256(self) -> None:
-        with self.assertRaisesRegex(
+        with pytest.raises(
             IndicatorFormatError,
-            rf"duplicate SHA-256 {SHA_A}.*'com\.abc\.nexus'.*'libbase\.so'",
+            match=rf"duplicate SHA-256 {SHA_A}.*'com\.abc\.nexus'.*'libbase\.so'",
         ):
             indicators.parse_indicators(VALID_MARKDOWN.replace(SHA_B, SHA_A))
 
-    def test_raises_format_error_when_a_called_function_raises_format_error(self) -> None:
-        callee_names = (
-            "extract_markdown_table",
-            "parse_file_observable",
-            "parse_certificate_fingerprint",
-            "parse_network_observable",
-            "parse_sdk_identifier",
-            "select_package_names",
-        )
-        for callee_name in callee_names:
-            failure = IndicatorFormatError("callee failed")
-            with (
-                self.subTest(callee=callee_name),
-                mock.patch.object(indicators, callee_name, side_effect=failure),
-                self.assertRaisesRegex(IndicatorFormatError, r"cannot parse indicators.*callee failed") as raised,
-            ):
-                indicators.parse_indicators(VALID_MARKDOWN)
-            self.assertIs(raised.exception.__cause__, failure)
+    @pytest.mark.parametrize("callee_name", PARSE_INDICATORS_CALLEES)
+    def test_raises_format_error_when_a_called_function_raises_format_error(self, callee_name: str) -> None:
+        failure = IndicatorFormatError("callee failed")
+        with (
+            mock.patch.object(indicators, callee_name, side_effect=failure),
+            pytest.raises(IndicatorFormatError, match=r"cannot parse indicators.*callee failed") as raised,
+        ):
+            indicators.parse_indicators(VALID_MARKDOWN)
+        assert raised.value.__cause__ is failure
 
-    def test_raises_format_error_when_a_called_function_fails_unexpectedly(self) -> None:
-        callee_names = (
-            "extract_markdown_table",
-            "parse_file_observable",
-            "parse_certificate_fingerprint",
-            "parse_network_observable",
-            "parse_sdk_identifier",
-            "select_package_names",
-        )
-        for callee_name in callee_names:
-            with (
-                self.subTest(callee=callee_name),
-                mock.patch.object(indicators, callee_name, side_effect=UNEXPECTED_FAILURE),
-                self.assertRaisesRegex(IndicatorFormatError, r"unexpected failure.*callee crashed") as raised,
-            ):
-                indicators.parse_indicators(VALID_MARKDOWN)
-            self.assertIs(raised.exception.__cause__, UNEXPECTED_FAILURE)
+    @pytest.mark.parametrize("callee_name", PARSE_INDICATORS_CALLEES)
+    def test_raises_format_error_when_a_called_function_fails_unexpectedly(self, callee_name: str) -> None:
+        with (
+            mock.patch.object(indicators, callee_name, side_effect=UNEXPECTED_FAILURE),
+            pytest.raises(IndicatorFormatError, match=r"unexpected failure.*callee crashed") as raised,
+        ):
+            indicators.parse_indicators(VALID_MARKDOWN)
+        assert raised.value.__cause__ is UNEXPECTED_FAILURE
 
     def test_returns_the_parsed_indicators_in_document_order(self) -> None:
-        self.assertEqual(
-            indicators.parse_indicators(VALID_MARKDOWN),
-            Indicators(
-                file_observables=(
-                    FileObservable("com.abc.nexus", "1.4.6", "2025-03-12", SHA_A, "Nexus host."),
-                    FileObservable("libbase.so", "N/A", "N/A", SHA_B, "Native library."),
+        assert indicators.parse_indicators(VALID_MARKDOWN) == Indicators(
+            file_observables=(
+                FileObservable("com.abc.nexus", "1.4.6", "2025-03-12", SHA_A, "Nexus host."),
+                FileObservable("libbase.so", "N/A", "N/A", SHA_B, "Native library."),
+            ),
+            certificate_fingerprints=(
+                CertificateFingerprint(
+                    "Nexus APK signer", CertificateTarget.APK_SIGNER, SHA_C, "VS development certificate"
                 ),
-                certificate_fingerprints=(
-                    CertificateFingerprint(
-                        "Nexus APK signer", CertificateTarget.APK_SIGNER, SHA_C, "VS development certificate"
-                    ),
-                    CertificateFingerprint(
-                        "Backup router TLS", CertificateTarget.SERVER_TLS, SHA_D, "Router certificate"
-                    ),
+                CertificateFingerprint("Backup router TLS", CertificateTarget.SERVER_TLS, SHA_D, "Router certificate"),
+            ),
+            sdk_identifiers=(SdkIdentifier("GetGrass", "011655a0-5d06-4b43-8cc3-0dd659406a18"),),
+            package_names=frozenset({"com.abc.nexus"}),
+            network_observables=(
+                NetworkObservable(
+                    "Nexus",
+                    NetworkObservableKind.DOMAIN,
+                    "gitlab.paigod.work",
+                    "Plugin host",
+                    "gitlab.paigod.work",
+                    None,
                 ),
-                sdk_identifiers=(SdkIdentifier("GetGrass", "011655a0-5d06-4b43-8cc3-0dd659406a18"),),
-                package_names=frozenset({"com.abc.nexus"}),
-                network_observables=(
-                    NetworkObservable(
-                        "Nexus",
-                        NetworkObservableKind.DOMAIN,
-                        "gitlab.paigod.work",
-                        "Plugin host",
-                        "gitlab.paigod.work",
-                        None,
-                    ),
-                    NetworkObservable(
-                        "Agent",
-                        NetworkObservableKind.HOST_PORT,
-                        "121.4.8.146:22345",
-                        "Backup router",
-                        "121.4.8.146",
-                        22345,
-                    ),
+                NetworkObservable(
+                    "Agent",
+                    NetworkObservableKind.HOST_PORT,
+                    "121.4.8.146:22345",
+                    "Backup router",
+                    "121.4.8.146",
+                    22345,
                 ),
             ),
         )
 
     def test_returns_tuples_and_a_frozenset(self) -> None:
         parsed = indicators.parse_indicators(VALID_MARKDOWN)
-        self.assertIsInstance(parsed.file_observables, tuple)
-        self.assertIsInstance(parsed.certificate_fingerprints, tuple)
-        self.assertIsInstance(parsed.sdk_identifiers, tuple)
-        self.assertIsInstance(parsed.package_names, frozenset)
-        self.assertIsInstance(parsed.network_observables, tuple)
+        assert isinstance(parsed.file_observables, tuple)
+        assert isinstance(parsed.certificate_fingerprints, tuple)
+        assert isinstance(parsed.sdk_identifiers, tuple)
+        assert isinstance(parsed.package_names, frozenset)
+        assert isinstance(parsed.network_observables, tuple)
 
     def test_returns_indicators_when_certificate_and_file_hashes_coincide(self) -> None:
         parsed = indicators.parse_indicators(VALID_MARKDOWN.replace(SHA_C, SHA_A))
-        self.assertEqual(parsed.certificate_fingerprints[0].sha256, SHA_A)
+        assert parsed.certificate_fingerprints[0].sha256 == SHA_A
 
 
-class LoadIndicatorsTest(unittest.TestCase):
+class TestLoadIndicators:
     def test_rejects_arguments(self) -> None:
         unexpected_arguments: list[Any] = ["unexpected"]
-        with self.assertRaises(TypeError):
+        with pytest.raises(TypeError):
             indicators.load_indicators(*unexpected_arguments)
 
-    def test_raises_format_error_when_the_data_file_cannot_be_read(self) -> None:
-        failures = (
+    @pytest.mark.parametrize(
+        "failure",
+        (
             OSError("disk on fire"),
             FileNotFoundError("gone"),
             UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
-        )
-        for failure in failures:
-            with (
-                self.subTest(failure=failure),
-                mock.patch.object(indicators, "files") as mocked_files,
-            ):
-                mocked_files.return_value.joinpath.return_value.read_text.side_effect = failure
-                with self.assertRaisesRegex(IndicatorFormatError, r"cannot read.*synthient_readme\.md") as raised:
-                    indicators.load_indicators()
-                self.assertIs(raised.exception.__cause__, failure)
+        ),
+        ids=("OSError", "FileNotFoundError", "UnicodeDecodeError"),
+    )
+    def test_raises_format_error_when_the_data_file_cannot_be_read(self, failure: Exception) -> None:
+        with mock.patch.object(indicators, "files") as mocked_files:
+            mocked_files.return_value.joinpath.return_value.read_text.side_effect = failure
+            with pytest.raises(IndicatorFormatError, match=r"cannot read.*synthient_readme\.md") as raised:
+                indicators.load_indicators()
+            assert raised.value.__cause__ is failure
 
     def test_raises_format_error_when_locating_the_data_file_fails_unexpectedly(self) -> None:
         with (
             mock.patch.object(indicators, "files", side_effect=UNEXPECTED_FAILURE),
-            self.assertRaisesRegex(IndicatorFormatError, r"unexpected failure.*callee crashed") as raised,
+            pytest.raises(IndicatorFormatError, match=r"unexpected failure.*callee crashed") as raised,
         ):
             indicators.load_indicators()
-        self.assertIs(raised.exception.__cause__, UNEXPECTED_FAILURE)
+        assert raised.value.__cause__ is UNEXPECTED_FAILURE
 
-    def test_raises_format_error_when_the_data_file_is_blank(self) -> None:
-        for blank_text in ("", "  \n\t\n"):
-            with self.subTest(blank_text=blank_text), mock.patch.object(indicators, "files") as mocked_files:
-                mocked_files.return_value.joinpath.return_value.read_text.return_value = blank_text
-                with self.assertRaisesRegex(
-                    IndicatorFormatError, r"synthient_readme\.md.*is invalid.*indicator file is empty"
-                ) as raised:
-                    indicators.load_indicators()
-                self.assertNotIn("unexpected failure", str(raised.exception))
+    @pytest.mark.parametrize("blank_text", ("", "  \n\t\n"))
+    def test_raises_format_error_when_the_data_file_is_blank(self, blank_text: str) -> None:
+        with mock.patch.object(indicators, "files") as mocked_files:
+            mocked_files.return_value.joinpath.return_value.read_text.return_value = blank_text
+            with pytest.raises(
+                IndicatorFormatError, match=r"synthient_readme\.md.*is invalid.*indicator file is empty"
+            ) as raised:
+                indicators.load_indicators()
+            assert "unexpected failure" not in str(raised.value)
 
     def test_raises_format_error_when_parse_indicators_raises_format_error(self) -> None:
         failure = IndicatorFormatError("callee failed")
         with (
             mock.patch.object(indicators, "parse_indicators", side_effect=failure),
-            self.assertRaisesRegex(IndicatorFormatError, r"synthient_readme\.md.*callee failed") as raised,
+            pytest.raises(IndicatorFormatError, match=r"synthient_readme\.md.*callee failed") as raised,
         ):
             indicators.load_indicators()
-        self.assertIs(raised.exception.__cause__, failure)
+        assert raised.value.__cause__ is failure
 
     def test_raises_format_error_when_parse_indicators_fails_unexpectedly(self) -> None:
         with (
             mock.patch.object(indicators, "parse_indicators", side_effect=UNEXPECTED_FAILURE),
-            self.assertRaisesRegex(IndicatorFormatError, r"unexpected failure.*callee crashed") as raised,
+            pytest.raises(IndicatorFormatError, match=r"unexpected failure.*callee crashed") as raised,
         ):
             indicators.load_indicators()
-        self.assertIs(raised.exception.__cause__, UNEXPECTED_FAILURE)
+        assert raised.value.__cause__ is UNEXPECTED_FAILURE
 
     def test_returns_the_result_of_parsing_the_text_read_from_the_data_file(self) -> None:
         with mock.patch.object(indicators, "files") as mocked_files:
             mocked_files.return_value.joinpath.return_value.read_text.return_value = VALID_MARKDOWN
             loaded = indicators.load_indicators()
-        self.assertEqual(loaded, indicators.parse_indicators(VALID_MARKDOWN))
+        assert loaded == indicators.parse_indicators(VALID_MARKDOWN)
 
     def test_returns_the_real_published_indicators(self) -> None:
         loaded = indicators.load_indicators()
         targets = [fingerprint.target for fingerprint in loaded.certificate_fingerprints]
-        self.assertEqual(len(loaded.file_observables), 179)
-        self.assertEqual(len(loaded.certificate_fingerprints), 5)
-        self.assertEqual(targets.count(CertificateTarget.SERVER_TLS), 2)
-        self.assertEqual(targets.count(CertificateTarget.APK_SIGNER), 2)
-        self.assertEqual(targets.count(CertificateTarget.OTA), 1)
-        self.assertEqual(len(loaded.sdk_identifiers), 4)
-        self.assertEqual(loaded.package_names, frozenset({"com.abc.nexus", "x.cpe", "com.oemservice"}))
+        assert len(loaded.file_observables) == 179
+        assert len(loaded.certificate_fingerprints) == 5
+        assert targets.count(CertificateTarget.SERVER_TLS) == 2
+        assert targets.count(CertificateTarget.APK_SIGNER) == 2
+        assert targets.count(CertificateTarget.OTA) == 1
+        assert len(loaded.sdk_identifiers) == 4
+        assert loaded.package_names == frozenset({"com.abc.nexus", "x.cpe", "com.oemservice"})
 
     def test_returns_the_real_published_network_observables(self) -> None:
         observables = indicators.load_indicators().network_observables
         kinds = [observable.kind for observable in observables]
-        self.assertEqual(len(observables), 133)
-        self.assertEqual(kinds.count(NetworkObservableKind.DOMAIN), 40)
-        self.assertEqual(kinds.count(NetworkObservableKind.HOST_PORT), 17)
-        self.assertEqual(kinds.count(NetworkObservableKind.IP_ADDRESS), 6)
-        self.assertEqual(kinds.count(NetworkObservableKind.URL), 69)
-        self.assertEqual(kinds.count(NetworkObservableKind.URL_PATTERN), 1)
-        self.assertTrue(all(observable.host for observable in observables))
+        assert len(observables) == 133
+        assert kinds.count(NetworkObservableKind.DOMAIN) == 40
+        assert kinds.count(NetworkObservableKind.HOST_PORT) == 17
+        assert kinds.count(NetworkObservableKind.IP_ADDRESS) == 6
+        assert kinds.count(NetworkObservableKind.URL) == 69
+        assert kinds.count(NetworkObservableKind.URL_PATTERN) == 1
+        assert all(observable.host for observable in observables)
 
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        (
+            ("gitlab.paigod.work", ("gitlab.paigod.work", None)),
+            ("121.4.8.146:22345", ("121.4.8.146", 22345)),
+            ("newstun.linkfog.cn:3478", ("newstun.linkfog.cn", 3478)),
+            ("219.134.163.210", ("219.134.163.210", None)),
+            ("https://ott.szbboys.com", ("ott.szbboys.com", None)),
+            ("http://img.amhib.com/imp.php", ("img.amhib.com", None)),
+            ("https://api.dgjm.online/lib?pageNumber=1&pageSize=10000&status=1", ("api.dgjm.online", None)),
+            ("http://ott.szbboys.com:8000", ("ott.szbboys.com", 8000)),
+            ("http://ota{ver}{model}.szbboys.com/otaupgrade/update", ("szbboys.com", None)),
+        ),
+    )
+    def test_returns_the_real_published_network_observables_host_and_port(
+        self, value: str, expected: tuple[str, int | None]
+    ) -> None:
+        observables = indicators.load_indicators().network_observables
         host_and_port_by_value = {observable.value: (observable.host, observable.port) for observable in observables}
-        expected_host_and_port_by_value = {
-            "gitlab.paigod.work": ("gitlab.paigod.work", None),
-            "121.4.8.146:22345": ("121.4.8.146", 22345),
-            "newstun.linkfog.cn:3478": ("newstun.linkfog.cn", 3478),
-            "219.134.163.210": ("219.134.163.210", None),
-            "https://ott.szbboys.com": ("ott.szbboys.com", None),
-            "http://img.amhib.com/imp.php": ("img.amhib.com", None),
-            "https://api.dgjm.online/lib?pageNumber=1&pageSize=10000&status=1": ("api.dgjm.online", None),
-            "http://ott.szbboys.com:8000": ("ott.szbboys.com", 8000),
-            "http://ota{ver}{model}.szbboys.com/otaupgrade/update": ("szbboys.com", None),
-        }
-        for value, expected in expected_host_and_port_by_value.items():
-            with self.subTest(value=value):
-                self.assertEqual(host_and_port_by_value[value], expected)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert host_and_port_by_value[value] == expected

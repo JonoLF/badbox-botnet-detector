@@ -16,7 +16,7 @@ Read `README.md` for how the program works, for its limits and for the items tha
 
 ## Commands
 
-- Use the Makefile targets: `make check`, `make fix`, `make format`, `make test`. Do not run `ruff`, `ty`, `shellcheck`, `unittest` or `bats` directly.
+- Use the Makefile targets: `make check`, `make fix`, `make format`, `make test`. Do not run `ruff`, `ty`, `shellcheck`, `pytest` or `bats` directly.
 - Run the tests as `timeout 900 make test`. Read the exit status directly after the command (`echo $?`). Never use `make -i`. It hides failures.
 - The program command is `uv run videostrong-botnet-detector`. Agents run it only with `--help`.
 
@@ -38,6 +38,7 @@ These rules have no exceptions. A mistake isolates a network port, changes the f
 - Write the test before the function. Each function has three test categories: incorrect inputs, internal errors, and correct output.
 - Names: functions and methods in `snake_case`, classes in `CapWords`, constants and enum members in `UPPER_SNAKE_CASE`. Do not use abbreviations.
 - Format: 120 columns, 4 spaces. Use British spelling.
+- Write Python tests for pytest: plain `assert`, `pytest.raises`, `pytest.mark.parametrize` and fixtures. Do not use `unittest.TestCase`. `unittest.mock` is allowed.
 - Each bash script has bats tests.
 - Get the agreement of the owner before you add a new abstraction.
 - A failure in one item (an APK, an archive, a check) is recorded as not checked. It must not stop the scan. Never report an item as checked when it was not.

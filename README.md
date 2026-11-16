@@ -8,7 +8,7 @@ WARNING: The box is hostile. Do not connect it to a network that you trust. The 
 
 ### Prerequisites
 
-You must have [uv](https://docs.astral.sh/uv/) and GNU Make on your computer. The program uses Python 3.14 or later. The command `uv sync` installs it. The only Python package that the program needs at run time is `tqdm`. The development tools are `ruff`, `ty` and `types-tqdm`.
+You must have [uv](https://docs.astral.sh/uv/) and GNU Make on your computer. The program uses Python 3.14 or later. The command `uv sync` installs it. The only Python package that the program needs at run time is `tqdm`. The development tools are `pytest`, `ruff`, `ty` and `types-tqdm`.
 
 The full check needs these host tools. The package names are the names on Debian and Ubuntu. Other distributions use other names.
 
@@ -452,20 +452,20 @@ The exit status rule is: 1 if there is any finding. Else 2 if any item was not c
 
 ## Development
 
-Use the Makefile targets. Do not run `ruff`, `ty`, `shellcheck`, `unittest` or `bats` directly.
+Use the Makefile targets. Do not run `ruff`, `ty`, `shellcheck`, `pytest` or `bats` directly.
 
 | Target | Function |
 | --- | --- |
 | `make check` | Runs `ruff check`, `ruff format --check`, `ty check` and `shellcheck scripts/*.sh`. It does not change files. |
 | `make fix` | Runs `ruff check --fix`. It repairs the problems that `ruff` can repair. |
 | `make format` | Formats the code with `ruff format`. |
-| `make test` | Runs the Python tests (`unittest discover` in `tests/`) and the bash tests (`bats tests/bash`). |
+| `make test` | Runs the Python tests (`pytest`) and then the bash tests (`bats tests/bash`). |
 
 Run the tests with a time limit, and read the exit status directly: `timeout 900 make test; echo $?`. Do not use `make -i`, because it hides failures. There is no `make run` target. The program command is `uv run videostrong-botnet-detector`.
 
 The test layout:
 
-- `tests/test_<module>.py` holds the `unittest` tests of each Python module (`adb`, `apk`, `capture`, `indicators`, `network`, `run`, `scan`). The tests patch `subprocess` and the other tools, so they never reach a real tool.
+- `tests/test_<module>.py` holds the `pytest` tests of each Python module (`adb`, `apk`, `capture`, `indicators`, `network`, `run`, `scan`). The tests patch `subprocess` and the other tools, so they never reach a real tool.
 - `tests/bash/quarantine_network.bats` holds the tests of the script. The tests put stubs of `nmcli`, `iptables`, `ip6tables`, `conntrack`, `ss`, `dnsmasq` and others first on `PATH`. The stubs log their calls and keep a little state. The tests source a copy of the script whose `/run` and `/sys/class/net` paths point into the test directory. The header of the file explains the stubs.
 - `tests/fixtures/` holds sample data: throwaway test certificates (see `tests/fixtures/README`) and a sample `tcpdump` capture.
 

@@ -13,5 +13,5 @@ format:
 	uv run ruff format
 
 test:
-	uv run python -m unittest discover --start-directory tests --top-level-directory .
+	uv run pytest
 	bats tests/bash
