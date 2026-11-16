@@ -955,6 +955,65 @@ class TestScanDevice:
         bar.close.assert_called_once_with()
 
 
+class TestConnectWhenAuthorised:
+    @pytest.fixture(autouse=True)
+    def no_real_wait(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(scan, "AUTHORISATION_RETRY_INTERVAL_SECONDS", 0.0)
+
+    @pytest.mark.parametrize("serial", (None, 5))
+    def test_rejects_an_incorrect_serial(self, serial: object) -> None:
+        with mock.patch.object(scan.adb, "connect_device") as connect_device, pytest.raises(TypeError):
+            scan.connect_when_authorised(serial, None)  # ty: ignore[invalid-argument-type]
+        connect_device.assert_not_called()
+
+    def test_rejects_an_incorrect_abort_signal(self) -> None:
+        with mock.patch.object(scan.adb, "connect_device") as connect_device, pytest.raises(TypeError):
+            scan.connect_when_authorised(SERIAL, "stop")  # ty: ignore[invalid-argument-type]
+        connect_device.assert_not_called()
+
+    def test_another_adb_error_is_raised_without_a_second_attempt(self) -> None:
+        with (
+            mock.patch.object(scan.adb, "connect_device", side_effect=AdbError("refused")) as connect_device,
+            pytest.raises(AdbError, match="refused"),
+        ):
+            scan.connect_when_authorised(SERIAL, None)
+        assert connect_device.call_count == 1
+
+    def test_gives_the_unauthorised_error_after_the_wait_limit(self) -> None:
+        error = scan.adb.AdbUnauthorisedError("accept the prompt")
+        with (
+            mock.patch.object(scan.adb, "connect_device", side_effect=error) as connect_device,
+            mock.patch.object(scan.time, "monotonic", side_effect=[0.0, 1.0, scan.AUTHORISATION_WAIT_LIMIT_SECONDS]),
+            mock.patch.object(scan.tqdm, "write"),
+            pytest.raises(scan.adb.AdbUnauthorisedError, match="accept the prompt"),
+        ):
+            scan.connect_when_authorised(SERIAL, None)
+        assert connect_device.call_count == 2
+
+    def test_stops_with_the_abort_error_when_the_signal_is_set_during_the_wait(self) -> None:
+        abort_signal = threading.Event()
+        abort_signal.set()
+        error = scan.adb.AdbUnauthorisedError("accept the prompt")
+        with (
+            mock.patch.object(scan.adb, "connect_device", side_effect=error) as connect_device,
+            mock.patch.object(scan.tqdm, "write"),
+            pytest.raises(ScanAbortedError),
+        ):
+            scan.connect_when_authorised(SERIAL, abort_signal)
+        assert connect_device.call_count == 1
+
+    def test_tries_again_until_the_user_accepts_and_tells_the_user_one_time(self) -> None:
+        error = scan.adb.AdbUnauthorisedError("accept the prompt")
+        with (
+            mock.patch.object(scan.adb, "connect_device", side_effect=[error, error, None]) as connect_device,
+            mock.patch.object(scan.tqdm, "write") as write,
+        ):
+            scan.connect_when_authorised(SERIAL, threading.Event())
+        assert connect_device.call_count == 3
+        assert write.call_count == 1
+        assert "debugging prompt" in write.call_args.args[0]
+
+
 class TestRaiseIfAborted:
     @pytest.mark.parametrize("value", [0, 1, True, "event", b"event", [], object()])
     def test_a_value_that_is_not_an_event_or_none_raises_type_error(self, value: object) -> None:

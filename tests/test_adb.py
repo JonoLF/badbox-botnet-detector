@@ -14,6 +14,7 @@ from badbox_botnet_detector.adb import (
     SWEEP_DIRECTORIES,
     SWEEP_TIMEOUT_SECONDS,
     AdbError,
+    AdbUnauthorisedError,
     connect_device,
     device_has_command,
     hash_device_files,
@@ -218,6 +219,25 @@ class TestConnectDevice:
         run_mock.return_value = completed(stdout=f"failed to authenticate to {SERIAL}\n")
         with pytest.raises(AdbError, match="authenticate.*accept.*debugging.*television"):
             connect_device(SERIAL)
+
+    def test_raises_the_unauthorised_error_when_connect_fails_to_authenticate(self, run_mock: MagicMock) -> None:
+        run_mock.return_value = completed(stdout=f"failed to authenticate to {SERIAL}\n")
+        with pytest.raises(AdbUnauthorisedError):
+            connect_device(SERIAL)
+
+    def test_raises_the_unauthorised_error_when_get_state_says_unauthorised(self, run_mock: MagicMock) -> None:
+        run_mock.side_effect = [
+            completed(stdout=f"connected to {SERIAL}\n"),
+            completed(stderr="error: device unauthorized.\n", returncode=1),
+        ]
+        with pytest.raises(AdbUnauthorisedError):
+            connect_device(SERIAL)
+
+    def test_a_refused_connection_is_not_the_unauthorised_error(self, run_mock: MagicMock) -> None:
+        run_mock.return_value = completed(stdout=f"failed to connect to {SERIAL}\n")
+        with pytest.raises(AdbError) as raised:
+            connect_device(SERIAL)
+        assert not isinstance(raised.value, AdbUnauthorisedError)
 
     def test_raises_adb_error_when_device_is_unauthorised(self, run_mock: MagicMock) -> None:
         run_mock.side_effect = [

@@ -20,6 +20,10 @@ class AdbError(RuntimeError):
     """Raised when adb cannot be run or reports that the device is not usable."""
 
 
+class AdbUnauthorisedError(AdbError):
+    """Raised when the device waits for the user to accept the debugging prompt."""
+
+
 def run_adb_command(
     serial: str | None, arguments: list[str], timeout_seconds: float
 ) -> subprocess.CompletedProcess[bytes]:
@@ -94,7 +98,7 @@ def connect_device(serial: str) -> None:
     # adb connect exits 0 even when it fails, so only its output says whether it worked.
     connect_lines = [line.strip() for line in connect_output.splitlines()]
     if any(line.startswith("failed to authenticate") for line in connect_lines):
-        raise AdbError(
+        raise AdbUnauthorisedError(
             f"'adb connect {serial}' failed to authenticate: accept the debugging prompt on the television, "
             f"then try again. adb said: {connect_output!r}"
         )
@@ -110,7 +114,7 @@ def connect_device(serial: str) -> None:
     if state_result.returncode == 0 and state_stdout.strip() == "device":
         return
     if "unauthorized" in state_output.lower():
-        raise AdbError(
+        raise AdbUnauthorisedError(
             f"Device {serial} is unauthorised: accept the debugging prompt on the television, then try again."
         )
     if "offline" in state_output.lower():

@@ -6,6 +6,7 @@ import re
 import ssl
 import tempfile
 import threading
+import time
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -55,6 +56,9 @@ NESTED_ARCHIVE_MAXIMUM_DEPTH = 4
 APK_TOTAL_MAXIMUM_BYTES = 2 * 1024**3
 # A certificate in PEM form is about 2 KB, so a larger entry of otacerts.zip is not a certificate.
 OTA_ENTRY_MAXIMUM_BYTES = 1024 * 1024
+# Each connect attempt can show the prompt again, so the interval leaves time to accept it.
+AUTHORISATION_RETRY_INTERVAL_SECONDS = 10.0
+AUTHORISATION_WAIT_LIMIT_SECONDS = 600.0
 PEM_CERTIFICATE_BLOCK_PATTERN = re.compile(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.DOTALL)
 
 
@@ -599,6 +603,31 @@ def check_network_capture(
     return findings, unchecked_items, observations, matches, unclassified_line_count
 
 
+def connect_when_authorised(serial: str, abort_signal: threading.Event | None) -> None:
+    """Connect to the device; while it waits for the debugging prompt, try again until the limit or an abort."""
+    require_serial(serial)
+    require_abort_signal(abort_signal)
+    wait_signal = abort_signal if abort_signal is not None else threading.Event()
+    deadline = time.monotonic() + AUTHORISATION_WAIT_LIMIT_SECONDS
+    user_was_told = False
+    while True:
+        try:
+            adb.connect_device(serial)
+            return
+        except adb.AdbUnauthorisedError:
+            if time.monotonic() >= deadline:
+                raise
+        if not user_was_told:
+            tqdm.write(
+                f"The box at {serial} waits for you. Accept the USB debugging prompt on the television. "
+                f"The program tries again every {AUTHORISATION_RETRY_INTERVAL_SECONDS:.0f} seconds, "
+                f"for {AUTHORISATION_WAIT_LIMIT_SECONDS / 60:.0f} minutes."
+            )
+            user_was_told = True
+        wait_signal.wait(AUTHORISATION_RETRY_INTERVAL_SECONDS)
+        raise_if_aborted(abort_signal)
+
+
 def scan_device(
     serial: str, indicators: Indicators, bar_position: int, abort_signal: threading.Event | None = None
 ) -> ScanResult:
@@ -619,7 +648,7 @@ def scan_device(
     require_abort_signal(abort_signal)
     raise_if_aborted(abort_signal)
 
-    adb.connect_device(serial)
+    connect_when_authorised(serial, abort_signal)
     device_model = adb.read_device_property(serial, MODEL_PROPERTY_NAME)
     android_version = adb.read_device_property(serial, ANDROID_VERSION_PROPERTY_NAME)
     build_fingerprint = adb.read_device_property(serial, BUILD_FINGERPRINT_PROPERTY_NAME)
