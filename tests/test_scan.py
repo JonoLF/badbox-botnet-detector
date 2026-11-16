@@ -189,6 +189,12 @@ class TestCheckInstalledPackages:
         assert "weaker evidence than a file hash match" in findings[0].description
         assert "x.cpe MQTT backdoor" in findings[0].description
 
+    def test_a_description_that_several_rows_share_appears_one_time(self) -> None:
+        second_row = dataclasses.replace(INDICATORS.file_observables[0], version="1.3.0", sha256="e" * 64)
+        indicators = dataclasses.replace(INDICATORS, file_observables=(*INDICATORS.file_observables, second_row))
+        findings = check_installed_packages({PACKAGE_NAME: [INSTALLED_APK_PATH]}, indicators)
+        assert findings[0].description.count("x.cpe MQTT backdoor") == 1
+
     def test_no_matching_package_gives_no_finding(self) -> None:
         assert check_installed_packages({"com.other": ["/x.apk"]}, INDICATORS) == []
 

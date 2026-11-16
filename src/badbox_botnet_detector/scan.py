@@ -254,10 +254,15 @@ def check_installed_packages(package_apk_paths: dict[str, list[str]], indicators
         if package_name not in indicators.package_names:
             continue
         descriptions = "; ".join(
-            observable.description for observable in indicators.file_observables if observable.filename == package_name
+            dict.fromkeys(
+                observable.description
+                for observable in indicators.file_observables
+                if observable.filename == package_name
+            )
         )
         apk_paths_text = ", ".join(package_apk_paths[package_name]) or "no APK path could be read"
         findings.append(
+        # Many published rows share one description, so each description appears one time.
             Finding(
                 FindingKind.PACKAGE_NAME,
                 f"package {package_name} at {apk_paths_text}",
