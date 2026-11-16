@@ -32,7 +32,7 @@ The Linux kernel must also provide these functions:
 - The iptables extension modules `conntrack` (with the option `--ctdir`), `tcp` and `comment`.
 - Socket destruction for `ss -K`. This is the kernel option `CONFIG_INET_DIAG_DESTROY`.
 
-A partial run (`--only-device-checks` or `--only-network-check`) needs `adb` only for `--only-device-checks`, and needs none of the other tools. For development you also need [shellcheck](https://www.shellcheck.net/) and [bats](https://bats-core.readthedocs.io/). The `make check` target uses shellcheck, and the `make test` target uses bats. On Debian and Ubuntu, run `sudo apt install shellcheck bats`.
+A partial run (`--only-device-checks` or `--only-network-check`) needs `adb` only for `--only-device-checks`, and needs none of the other tools. For development you also need [shellcheck](https://www.shellcheck.net/) and [bats](https://bats-core.readthedocs.io/). The `make check` target uses shellcheck, and the `make test` target uses bats with GNU `parallel`. On Debian and Ubuntu, run `sudo apt install shellcheck bats parallel`.
 
 ### Steps
 
@@ -461,7 +461,7 @@ Use the Makefile targets. Do not run `ruff`, `ty`, `shellcheck`, `pytest` or `ba
 | `make check` | Runs `ruff check`, `ruff format --check`, `ty check` and `shellcheck scripts/*.sh`. It does not change files. |
 | `make fix` | Runs `ruff check --fix`. It repairs the problems that `ruff` can repair. |
 | `make format` | Formats the code with `ruff format`. |
-| `make test` | Runs the Python tests (`pytest`) and then the bash tests (`bats tests/bash`). |
+| `make test` | Runs the Python tests (`pytest`) and then the bash tests (`bats --jobs 8 tests/bash`). The bash tests run 8 at a time, which needs GNU `parallel`. |
 
 Run the tests with a time limit, and read the exit status directly: `timeout 900 make test; echo $?`. Do not use `make -i`, because it hides failures. There is no `make run` target. The program command is `uv run badbox-botnet-detector`.
 

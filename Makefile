@@ -14,4 +14,4 @@ format:
 
 test:
 	uv run pytest
-	bats tests/bash
+	bats --jobs 8 tests/bash
