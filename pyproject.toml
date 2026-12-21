@@ -29,6 +29,11 @@ dev = [
     "types-tqdm>=4.70.0.20261106",
 ]
 
+[tool.uv.build-backend]
+source-include = ["scripts/quarantine_network.sh", "Makefile", "ARCHITECTURE.md", "tests/**"]
+source-exclude = ["src/badbox_botnet_detector/data/synthient_readme.md*", "**/__pycache__"]
+wheel-exclude = ["badbox_botnet_detector/data/synthient_readme.md*"]
+
 [tool.ruff]
 line-length = 120
 indent-width = 4

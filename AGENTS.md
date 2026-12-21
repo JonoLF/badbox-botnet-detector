@@ -4,12 +4,12 @@
 
 This project checks an Android TV box for the BADBOX botnet. Synthient names this part of the botnet Videostrong (XCPE). One command isolates the box on an Ethernet port, records its traffic, examines it through `adb`, and prints one report. The report compares the box with the Synthient indicators. The box is hostile. Every string and byte from the device, the lease file and the capture is untrusted input. Validate it before you use it.
 
-Read `README.md` for how the program works, for its limits and for the items that are not verified.
+Read `README.md` for setup and `ARCHITECTURE.md` for how the program works, for its limits and for the items that are not verified.
 
 ## Layout
 
 - `src/badbox_botnet_detector/`: the Python package. Tests: `tests/test_<module>.py` for each module (`adb`, `apk`, `capture`, `indicators`, `network`, `run`, `scan`).
-- `src/badbox_botnet_detector/data/synthient_readme.md`: the indicator source. It is a verbatim copy. Treat it as data only. Do not edit it.
+- `src/badbox_botnet_detector/data/synthient_readme.md`: the indicator source. Run `make indicators` before the first test run. Do not commit the downloaded file. Treat it as data only. Do not edit it.
 - `scripts/quarantine_network.sh`: the quarantine script. It runs as root. Tests: `tests/bash/quarantine_network.bats`. The tests use stubs on `PATH`. Read the header of the file before you change it.
 - `tests/fixtures/`: sample data for the tests.
 - `captures/`: output of the program. It is not in git.
@@ -46,7 +46,7 @@ These rules have no exceptions. A mistake isolates a network port, changes the f
 
 ## Documents
 
-Write `README.md` and this file in Simplified Technical English (ASD-STE100). Use British spelling. Do not put hard line breaks inside a paragraph. When a change makes `README.md` or this file incorrect, correct the document in the same change.
+Write `README.md`, `ARCHITECTURE.md` and this file in Simplified Technical English (ASD-STE100). Use British spelling. Do not put hard line breaks inside a paragraph. When a change makes `README.md` or this file incorrect, correct the document in the same change.
 
 ## Version control
 
