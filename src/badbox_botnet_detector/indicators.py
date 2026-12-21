@@ -1,4 +1,4 @@
-"""Parse the published Synthient indicator tables that ship with this package."""
+"""Parse the published Synthient indicator tables downloaded by make indicators."""
 
 import re
 from dataclasses import dataclass
@@ -123,12 +123,16 @@ class Indicators:
 
 
 def load_indicators() -> Indicators:
-    """Read the bundled indicator document and parse it."""
+    """Read the downloaded indicator document and parse it."""
     try:
         markdown_text = (
             files(PACKAGE_IMPORT_NAME).joinpath(DATA_DIRECTORY_NAME, INDICATORS_FILE_NAME).read_text(encoding="utf-8")
         )
         return parse_indicators(markdown_text)
+    except FileNotFoundError as error:
+        raise IndicatorFormatError(
+            f"cannot read indicator data file {INDICATORS_FILE_DESCRIPTION}: {error}. Run make indicators."
+        ) from error
     except (OSError, UnicodeDecodeError) as error:
         raise IndicatorFormatError(f"cannot read indicator data file {INDICATORS_FILE_DESCRIPTION}: {error}") from error
     except IndicatorFormatError as error:

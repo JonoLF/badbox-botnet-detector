@@ -6,3 +6,4 @@ build/
 dist/
 *.egg-info/
 captures/
+/src/badbox_botnet_detector/data/synthient_readme.md*

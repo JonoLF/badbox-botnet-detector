@@ -1050,6 +1050,8 @@ class TestLoadIndicators:
             with pytest.raises(IndicatorFormatError, match=r"cannot read.*synthient_readme\.md") as raised:
                 indicators.load_indicators()
             assert raised.value.__cause__ is failure
+            if isinstance(failure, FileNotFoundError):
+                assert "make indicators" in str(raised.value)
 
     def test_raises_format_error_when_locating_the_data_file_fails_unexpectedly(self) -> None:
         with (
