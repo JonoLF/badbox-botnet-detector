@@ -1,0 +1,36 @@
+Fixtures for tests/test_apk.py
+==============================
+
+All certificates are throwaway, self-signed test certificates generated for this repository. They are not related to any
+real signer. The private keys were created in a temporary directory and deleted; no private key is committed.
+
+Commands, run from a scratch directory (the keys and PEM files stay there):
+
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout first.key -out first.pem -days 36500 -subj "/CN=Fixture Signer One"
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout second.key -out second.pem -days 36500 -subj "/CN=Fixture Signer Two"
+
+    openssl x509 -in first.pem -outform DER -out first_certificate.der
+    openssl x509 -in second.pem -outform DER -out second_certificate.der
+
+    openssl crl2pkcs7 -nocrl -certfile first.pem -outform DER -out first_certificate.p7
+    cat first.pem second.pem > both.pem
+    openssl crl2pkcs7 -nocrl -certfile both.pem -outform DER -out two_certificates.p7
+
+Files:
+
+    first_certificate.der   DER X.509 certificate "Fixture Signer One". The expected value in the tests.
+    second_certificate.der  DER X.509 certificate "Fixture Signer Two". The expected value in the tests.
+    first_certificate.p7    DER PKCS#7 SignedData (no content, no CRLs) holding only the first certificate.
+    two_certificates.p7     DER PKCS#7 SignedData holding the first certificate and then the second.
+
+APK files are never committed: the tests build them in memory or in a temporary directory with zipfile, and insert a
+hand-built APK Signing Block (v2, v3 and v3.1) before the central directory.
+
+The tests build every hostile archive with zipfile and small byte patches. No hostile file is committed.
+The hostile archives are:
+
+    an entry name that is not valid UTF-8, with the UTF-8 flag set
+    an entry with the encryption flag set
+    an entry with a corrupt deflate stream, and an entry with a corrupt LZMA stream
+    an entry that is too large, and an entry that states a size smaller than its real size
+    an end record hidden in the ZIP comment
