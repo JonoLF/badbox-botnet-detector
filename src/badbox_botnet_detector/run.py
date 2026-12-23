@@ -248,10 +248,10 @@ def tail_of_file(path: Path, line_count: int) -> str:
     if line_count < 1:
         raise ValueError(f"line_count must be at least 1, received {line_count}")
     try:
-        lines = path.read_text(errors="replace").splitlines()
+        lines = path.read_text(errors="replace", newline="\n").removesuffix("\n").split("\n")
     except OSError as error:
-        return f"(the file {path} cannot be read: {error})"
-    return "\n".join(lines[-line_count:])
+        return scan.escape_text(f"(the file {path} cannot be read: {error})")
+    return "\n".join(scan.escape_text(line) for line in lines[-line_count:])
 
 
 def wait_for_log_line(
@@ -374,8 +374,7 @@ def check_device(
     except Exception as error:
         outcome.failure = error
         if not isinstance(error, (BoxWaitStoppedError, scan.ScanAbortedError)):
-            # Said at once: the capture runs for hours, and the user can accept the adb prompt on the television now.
-            tqdm.write(f"error: the device checks failed: {error}", file=sys.stderr)
+            tqdm.write(f"error: the device checks failed: {scan.escape_text(str(error))}", file=sys.stderr)
 
 
 def unchecked_device_result(address: str | None, indicators: Indicators, error: Exception) -> scan.ScanResult:
@@ -597,10 +596,10 @@ def firewall_warning_lines(log_path: Path) -> list[str]:
     """Return the lines of the script log that tell that firewall rules were missing and were restored."""
     require_type("log_path", log_path, Path)
     try:
-        log_text = log_path.read_text(errors="replace")
+        log_text = log_path.read_text(errors="replace", newline="\n")
     except OSError as error:
         raise RunError(f"cannot read the quarantine log file {log_path}: {error}") from error
-    return [line for line in log_text.splitlines() if line.startswith(FIREWALL_WARNING_PREFIX)]
+    return [scan.escape_text(line) for line in log_text.split("\n") if line.startswith(FIREWALL_WARNING_PREFIX)]
 
 
 def close_quarantine_input(process: subprocess.Popen) -> None:
@@ -693,13 +692,13 @@ def report_device_outcome_after_error(outcome: DeviceCheckOutcome) -> None:
     require_type("outcome", outcome, DeviceCheckOutcome)
     if outcome.result is not None:
         for finding in outcome.result.findings:
-            print(f"Device finding: {finding.location}: {finding.description}", file=sys.stderr)
+            print(scan.escape_text(f"Device finding: {finding.location}: {finding.description}"), file=sys.stderr)
         print(f"The device checks ended with {len(outcome.result.findings)} findings.", file=sys.stderr)
     elif outcome.failure is not None:
         if isinstance(outcome.failure, scan.ScanAbortedError):
             for finding in outcome.failure.findings:
-                print(f"Device finding: {finding.location}: {finding.description}", file=sys.stderr)
-        print(f"The device checks did not finish: {outcome.failure}", file=sys.stderr)
+                print(scan.escape_text(f"Device finding: {finding.location}: {finding.description}"), file=sys.stderr)
+        print(f"The device checks did not finish: {scan.escape_text(str(outcome.failure))}", file=sys.stderr)
     else:
         print("The device checks did not finish.", file=sys.stderr)
 
@@ -761,10 +760,9 @@ def run_with_quarantine(
                 capture_failed = True
                 capture_outcome = error
                 outcome.capture_failure = error
-                print(f"error: the capture failed: {error}", file=sys.stderr)
+                print(f"error: the capture failed: {scan.escape_text(str(error))}", file=sys.stderr)
             stop_waiting.set()
             if capture_failed:
-                # The period ended early, so the scan is aborted, not awaited. One adb command may still run on.
                 stop_device_thread(device_thread, abort_signal)
                 if device_thread.is_alive():
                     device_result = unchecked_device_result(
@@ -816,7 +814,7 @@ def run_with_quarantine(
                 print("The report was not saved to a file.")
         except Exception as error:
             failed = True
-            print(f"error: {error}", file=sys.stderr)
+            print_error(error)
             print("The run stops. The program ends the quarantine now.", file=sys.stderr)
             stop_waiting.set()
             if device_thread is not None:

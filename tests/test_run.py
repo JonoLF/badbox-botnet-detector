@@ -523,8 +523,8 @@ class TestTailOfFile:
             run.tail_of_file(Path("log"), 0)
         assert "cannot be read" in run.tail_of_file(tmp_path / "missing", 3)
         log_path = tmp_path / "log"
-        log_path.write_text("one\ntwo\nthree\nfour\n")
-        assert run.tail_of_file(log_path, 2) == "three\nfour"
+        log_path.write_text("one\ntwo\nthree\nfour\x07\n")
+        assert run.tail_of_file(log_path, 2) == "three\nfour\\x07"
 
 
 class TestWaitForBox:
@@ -740,11 +740,11 @@ class TestCheckDevice:
         outcome: run.DeviceCheckOutcome,
         written: list[tuple[str, Any]],
     ) -> None:
-        fakes["scan_device"].side_effect = AdbError("unauthorized")
+        fakes["scan_device"].side_effect = AdbError("unauthorized\x07")
         check()
         assert isinstance(outcome.failure, AdbError)
         assert outcome.address == BOX_ADDRESS
-        assert written[-1] == ("error: the device checks failed: unauthorized", run.sys.stderr)
+        assert written[-1] == (r"error: the device checks failed: unauthorized\x07", run.sys.stderr)
 
     def test_a_failure_before_the_box_has_an_address_is_kept(
         self, check: Callable[..., None], fakes: dict[str, MagicMock], outcome: run.DeviceCheckOutcome
