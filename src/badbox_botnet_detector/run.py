@@ -216,10 +216,10 @@ def read_box_address(lease_file: Path) -> str | None:
     """Return the address of the first lease, or None when there is none. The box is hostile, so check it."""
     require_type("lease_file", lease_file, Path)
     try:
-        text = lease_file.read_text()
+        text = lease_file.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         raise RunError(f"cannot read the lease file {lease_file}: {error}") from error
     for line in text.splitlines():
         fields = line.split()
@@ -229,8 +229,12 @@ def read_box_address(lease_file: Path) -> str | None:
             if len(fields) < 3:
                 raise ValueError("fewer than 3 fields")
             address = ipaddress.IPv4Address(fields[2])
-            if address not in QUARANTINE_NETWORK or address in (HOST_ADDRESS, QUARANTINE_NETWORK.broadcast_address):
-                raise ValueError("outside the quarantine network")
+            if address not in QUARANTINE_NETWORK or address in (
+                QUARANTINE_NETWORK.network_address,
+                HOST_ADDRESS,
+                QUARANTINE_NETWORK.broadcast_address,
+            ):
+                raise ValueError("not a usable box address on the quarantine network")
         except ValueError as error:
             raise RunError(f"a lease in {lease_file} is not usable ({error}): {line!r}") from error
         return str(address)

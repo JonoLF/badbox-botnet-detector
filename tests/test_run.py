@@ -486,6 +486,7 @@ class TestReadBoxAddress:
         (
             "1 aa:bb 192.168.77.14;reboot box *\n",
             "1 aa:bb 10.0.0.5 box *\n",
+            "1 aa:bb 192.168.77.0 box *\n",
             "1 aa:bb 192.168.77.1 box *\n",
             "1 aa:bb 192.168.77.255 box *\n",
             "1 aa:bb fe80::1 box *\n",
@@ -497,6 +498,11 @@ class TestReadBoxAddress:
     def test_internal_errors(self, line: str, lease_file: Path) -> None:
         lease_file.write_text(line)
         with pytest.raises(run.RunError, match="lease"):
+            run.read_box_address(lease_file)
+
+    def test_invalid_lease_encoding_is_a_run_error(self, lease_file: Path) -> None:
+        lease_file.write_bytes(b"1 aa:bb 192.168.77.14 \xff *\n")
+        with pytest.raises(run.RunError, match="cannot read the lease file"):
             run.read_box_address(lease_file)
 
     def test_correct_output(self, lease_file: Path) -> None:
