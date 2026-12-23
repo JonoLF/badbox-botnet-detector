@@ -27,7 +27,7 @@ On Pop!_OS or Ubuntu, open a terminal and run these commands.
 
 ```sh
 sudo apt update
-sudo apt install git make curl coreutils sudo network-manager iptables conntrack iproute2 dnsmasq-base util-linux tcpdump adb
+sudo apt install git make curl coreutils network-manager iptables conntrack iproute2 dnsmasq-base util-linux tcpdump adb
 ```
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if you do not already have it. Check that your terminal can find it.
