@@ -4,6 +4,10 @@ Check an Android TV box for signs of the Videostrong (XCPE) part of the BADBOX b
 
 **Warning** — Keep the box disconnected from trusted networks, including Wi-Fi. Treat the box as hostile. A full scan needs root access to change the firewall and network settings. Read the [quarantine procedure](ARCHITECTURE.md#quarantine) before you connect the box.
 
+## Credits
+
+Synthient published the research and the indicators that this program uses. See [The internals of a BADBOX operation](https://synthient.com/blog/the-internals-of-a-badbox-operation) and the [Videostrong indicators](https://github.com/synthient/public-research/blob/main/2026/11/Videostrong/README.md).
+
 ## Before you start
 
 The development system runs **Pop!_OS 22.04 LTS** on x86_64 with Linux kernel `6.17.9-76061709-generic`. The detector should also work on Ubuntu, but Ubuntu compatibility is unverified.
@@ -161,10 +165,6 @@ You can combine `--only-device-checks` and `--only-network-check` in one command
 ## Contributions
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development tools, tests and pull request procedure.
-
-## Credits
-
-Synthient published the research and the indicators that this program uses. See [The internals of a BADBOX operation](https://synthient.com/blog/the-internals-of-a-badbox-operation) and the [Videostrong indicators](https://github.com/synthient/public-research/blob/main/2026/11/Videostrong/README.md).
 
 ## AI disclaimer
 
