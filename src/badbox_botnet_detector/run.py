@@ -47,7 +47,6 @@ LOG_POLL_SECONDS = 0.5
 LINK_WAIT_MARKER = "Waiting for a link on"
 QUARANTINE_ACTIVE_MARKER = "Quarantine is active"
 STOP_WHEN_INPUT_CLOSES_OPTION = "--stop-when-input-closes"
-# The script prints a line with this prefix when it had to restore its firewall rules. The report must show it.
 FIREWALL_WARNING_PREFIX = "warning: firewall rules were missing"
 CAPTURE_BAR_POSITION = 0
 SCAN_BAR_POSITION = 1
@@ -63,7 +62,6 @@ COMMAND_DESCRIPTION = (
 CAPTURE_CHECK_HINT = "uv run badbox-botnet-detector --only-network-check PATH [--only-device-checks HOST:PORT]"
 EXIT_STATUS_ERROR = scan.EXIT_STATUS_INCOMPLETE
 TYPER_INTERRUPT_STATUS = 130
-# The script cleans up in seconds after its input closes. A wait this long is reported, and the wait goes on.
 QUARANTINE_END_TIMEOUT_SECONDS = 180.0
 # After the abort signal, the device thread gets this long to stop. One adb command in progress cannot be interrupted.
 DEVICE_THREAD_ABORT_WAIT_SECONDS = 10.0
@@ -84,7 +82,6 @@ class DeviceCheckOutcome:
     address: str | None = None
     result: scan.ScanResult | None = None
     failure: Exception | None = None
-    # Set by the main thread before it stops the wait, when the capture could not start.
     capture_failure: Exception | None = None
 
 
@@ -216,10 +213,10 @@ def read_box_address(lease_file: Path) -> str | None:
     """Return the address of the first lease, or None when there is none. The box is hostile, so check it."""
     require_type("lease_file", lease_file, Path)
     try:
-        text = lease_file.read_text()
+        text = lease_file.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         raise RunError(f"cannot read the lease file {lease_file}: {error}") from error
     for line in text.splitlines():
         fields = line.split()
@@ -229,8 +226,12 @@ def read_box_address(lease_file: Path) -> str | None:
             if len(fields) < 3:
                 raise ValueError("fewer than 3 fields")
             address = ipaddress.IPv4Address(fields[2])
-            if address not in QUARANTINE_NETWORK or address in (HOST_ADDRESS, QUARANTINE_NETWORK.broadcast_address):
-                raise ValueError("outside the quarantine network")
+            if address not in QUARANTINE_NETWORK or address in (
+                QUARANTINE_NETWORK.network_address,
+                HOST_ADDRESS,
+                QUARANTINE_NETWORK.broadcast_address,
+            ):
+                raise ValueError("not a usable box address on the quarantine network")
         except ValueError as error:
             raise RunError(f"a lease in {lease_file} is not usable ({error}): {line!r}") from error
         return str(address)
@@ -244,10 +245,10 @@ def tail_of_file(path: Path, line_count: int) -> str:
     if line_count < 1:
         raise ValueError(f"line_count must be at least 1, received {line_count}")
     try:
-        lines = path.read_text(errors="replace").splitlines()
+        lines = path.read_text(errors="replace", newline="\n").removesuffix("\n").split("\n")
     except OSError as error:
-        return f"(the file {path} cannot be read: {error})"
-    return "\n".join(lines[-line_count:])
+        return scan.escape_text(f"(the file {path} cannot be read: {error})")
+    return "\n".join(scan.escape_text(line) for line in lines[-line_count:])
 
 
 def wait_for_log_line(
@@ -337,8 +338,7 @@ def check_device(
 ) -> None:
     """Thread body: tell the user to connect the box, wait for it, and run the device checks.
 
-    The message to connect the box waits until the capture runs, so that the first packets after DHCP are recorded.
-    When the capture did not start, the message is not printed and the device checks are not done.
+    Wait for the capture process to launch before asking the user to connect the box.
 
     The abort signal goes to the scan, which then stops between its steps and ends with scan.ScanAbortedError. That
     is kept in the outcome like any failure, but it is not announced, because the user asked for it.
@@ -357,8 +357,8 @@ def check_device(
         require_type("abort_signal", abort_signal, (threading.Event, type(None)))
         wait_for_capture_to_start(capture_started, stop_waiting, outcome)
         tqdm.write(
-            f"The firewall is in place and the capture has started. The capture period of {period_hours} hours has "
-            "started, and it includes the time before the box connects. Connect the box to the port and power it on. "
+            f"The capture process has started. The {period_hours}-hour period includes the time before the box "
+            "connects. Connect the box to the port and power it on. "
             f"The script log is {log_path}."
         )
         wait_for_log_line(process, log_path, QUARANTINE_ACTIVE_MARKER, stop_waiting)
@@ -370,8 +370,7 @@ def check_device(
     except Exception as error:
         outcome.failure = error
         if not isinstance(error, (BoxWaitStoppedError, scan.ScanAbortedError)):
-            # Said at once: the capture runs for hours, and the user can accept the adb prompt on the television now.
-            tqdm.write(f"error: the device checks failed: {error}", file=sys.stderr)
+            tqdm.write(f"error: the device checks failed: {scan.escape_text(str(error))}", file=sys.stderr)
 
 
 def unchecked_device_result(address: str | None, indicators: Indicators, error: Exception) -> scan.ScanResult:
@@ -386,7 +385,6 @@ def unchecked_device_result(address: str | None, indicators: Indicators, error: 
         unchecked_item = scan.UncheckedItem("device checks", str(error))
     else:
         unchecked_item = scan.UncheckedItem("all device checks", f"the device checks failed: {error}")
-    # An aborted scan keeps what it found before it stopped.
     findings = error.findings if isinstance(error, scan.ScanAbortedError) else ()
     return scan.ScanResult(
         device_serial="no address" if address is None else f"{address}:{ADB_PORT}",
@@ -425,7 +423,6 @@ def device_result_from(outcome: DeviceCheckOutcome, indicators: Indicators) -> s
         raise RunError("the device checks ended without a result")
     failure = outcome.failure
     if isinstance(failure, BoxWaitStoppedError) and outcome.capture_failure is not None:
-        # The wait ended because the capture failed after it was launched, so that failure is the real cause.
         failure = BoxWaitStoppedError(f"the capture failed: {outcome.capture_failure}")
     return unchecked_device_result(outcome.address, indicators, failure)
 
@@ -593,10 +590,10 @@ def firewall_warning_lines(log_path: Path) -> list[str]:
     """Return the lines of the script log that tell that firewall rules were missing and were restored."""
     require_type("log_path", log_path, Path)
     try:
-        log_text = log_path.read_text(errors="replace")
+        log_text = log_path.read_text(errors="replace", newline="\n")
     except OSError as error:
         raise RunError(f"cannot read the quarantine log file {log_path}: {error}") from error
-    return [line for line in log_text.splitlines() if line.startswith(FIREWALL_WARNING_PREFIX)]
+    return [scan.escape_text(line) for line in log_text.split("\n") if line.startswith(FIREWALL_WARNING_PREFIX)]
 
 
 def close_quarantine_input(process: subprocess.Popen) -> None:
@@ -666,7 +663,6 @@ def stop_device_thread(device_thread: threading.Thread, abort_signal: threading.
     command in progress cannot be interrupted. A Ctrl-C during the wait is said and ends the wait, so the quarantine can
     still be ended.
     """
-    # Duck-typed: the tests replace threading.Thread, so isinstance against it is not possible there.
     if not callable(getattr(device_thread, "join", None)) or not callable(getattr(device_thread, "is_alive", None)):
         raise TypeError(f"device_thread must be a thread, received {type(device_thread).__name__}: {device_thread!r}")
     require_type("abort_signal", abort_signal, threading.Event)
@@ -689,13 +685,13 @@ def report_device_outcome_after_error(outcome: DeviceCheckOutcome) -> None:
     require_type("outcome", outcome, DeviceCheckOutcome)
     if outcome.result is not None:
         for finding in outcome.result.findings:
-            print(f"Device finding: {finding.location}: {finding.description}", file=sys.stderr)
+            print(scan.escape_text(f"Device finding: {finding.location}: {finding.description}"), file=sys.stderr)
         print(f"The device checks ended with {len(outcome.result.findings)} findings.", file=sys.stderr)
     elif outcome.failure is not None:
         if isinstance(outcome.failure, scan.ScanAbortedError):
             for finding in outcome.failure.findings:
-                print(f"Device finding: {finding.location}: {finding.description}", file=sys.stderr)
-        print(f"The device checks did not finish: {outcome.failure}", file=sys.stderr)
+                print(scan.escape_text(f"Device finding: {finding.location}: {finding.description}"), file=sys.stderr)
+        print(f"The device checks did not finish: {scan.escape_text(str(outcome.failure))}", file=sys.stderr)
     else:
         print("The device checks did not finish.", file=sys.stderr)
 
@@ -757,10 +753,9 @@ def run_with_quarantine(
                 capture_failed = True
                 capture_outcome = error
                 outcome.capture_failure = error
-                print(f"error: the capture failed: {error}", file=sys.stderr)
+                print(f"error: the capture failed: {scan.escape_text(str(error))}", file=sys.stderr)
             stop_waiting.set()
             if capture_failed:
-                # The period ended early, so the scan is aborted, not awaited. One adb command may still run on.
                 stop_device_thread(device_thread, abort_signal)
                 if device_thread.is_alive():
                     device_result = unchecked_device_result(
@@ -782,7 +777,6 @@ def run_with_quarantine(
                     file=sys.stderr,
                 )
                 if isinstance(capture_outcome, capture.CaptureResult):
-                    # The port was not isolated for the whole capture, so the network check is only partial.
                     capture_outcome = dataclasses.replace(capture_outcome, completed_full_period=False)
             report_text, report_status, full_result = build_report(device_result, capture_outcome)
             try:
@@ -812,7 +806,7 @@ def run_with_quarantine(
                 print("The report was not saved to a file.")
         except Exception as error:
             failed = True
-            print(f"error: {error}", file=sys.stderr)
+            print_error(error)
             print("The run stops. The program ends the quarantine now.", file=sys.stderr)
             stop_waiting.set()
             if device_thread is not None:
@@ -820,7 +814,6 @@ def run_with_quarantine(
                 report_device_outcome_after_error(outcome)
     finally:
         stop_waiting.set()
-        # Ctrl-C, or another way out that the handlers did not stop the thread on, aborts the scan before the end.
         if device_thread is not None and device_thread.is_alive() and not abort_signal.is_set():
             stop_device_thread(device_thread, abort_signal)
         script_status = end_quarantine(process)
@@ -852,7 +845,6 @@ def run_partial_check(device_address: str | None, capture_file: Path | None) -> 
         try:
             result = scan.scan_device(device_address, indicators, DEVICE_ONLY_BAR_POSITION)
         except Exception as error:
-            # The capture file is still checked, as in the full run.
             print(f"error: the device checks failed: {scan.escape_text(str(error))}", file=sys.stderr)
             result = dataclasses.replace(unchecked_device_result(None, indicators, error), device_serial=device_address)
     else:
@@ -887,7 +879,6 @@ def run_command(
 
 def print_error(error: Exception) -> None:
     """Print an error of the program on the standard error."""
-    # The text may come from the hostile box, so control characters are made visible.
     print(f"error: {scan.escape_text(str(error))}", file=sys.stderr)
 
 

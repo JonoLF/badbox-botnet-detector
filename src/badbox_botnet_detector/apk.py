@@ -129,7 +129,6 @@ def extract_pkcs7_certificates(signature_block: bytes) -> list[bytes]:
     if not isinstance(signature_block, bytes):
         raise TypeError(f"signature_block must be bytes, got {type(signature_block).__name__}")
 
-    # Each level is sliced out so that a child can never claim bytes beyond its parent.
     try:
         outer_tag, outer_start, outer_end = read_der_element(signature_block, 0)
         if outer_tag != DER_TAG_SEQUENCE:
@@ -184,7 +183,6 @@ def read_v1_signature_block(apk: zipfile.ZipFile, entry: zipfile.ZipInfo) -> byt
     if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
         raise ApkFormatError(f"it uses compression method {entry.compress_type}, which Android does not read")
     # Any Exception: zipfile and the codecs behind it raise too many types for a fixed list to cover hostile archives.
-    # The bounded read caps memory even when the header understates the size.
     try:
         with apk.open(entry) as stream:
             return stream.read(V1_SIGNATURE_BLOCK_MAXIMUM_SIZE)
@@ -246,7 +244,6 @@ def find_central_directory_offset(apk_path: Path) -> int:
         if record_position == -1:
             raise ApkFormatError("no end of central directory record found, so this is not a ZIP file")
 
-        # shortcut: ZIP64 archives are rejected, upgrade when an APK over 4 GiB must be checked.
         (central_directory_size,) = struct.unpack_from("<I", tail, record_position + 12)
         (central_directory_offset,) = struct.unpack_from("<I", tail, record_position + 16)
     except struct.error as error:
@@ -408,7 +405,6 @@ def read_signer_certificates(apk_path: Path) -> tuple[frozenset[bytes], list[str
     if not isinstance(apk_path, Path):
         raise TypeError(f"apk_path must be a pathlib.Path, got {type(apk_path).__name__}")
 
-    # Any Exception, for the same reason as in read_v1_signature_block.
     try:
         apk = zipfile.ZipFile(apk_path)
     except Exception as error:

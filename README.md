@@ -2,7 +2,7 @@
 
 Check an Android TV box for signs of the Videostrong (XCPE) part of the BADBOX botnet. The program isolates the box on a dedicated Ethernet port, records its traffic and examines it through `adb`.
 
-**Warning** — Treat the box as hostile. Keep it off trusted networks, including Wi-Fi. The full check needs root access to change the firewall and network settings. Read the [quarantine procedure](ARCHITECTURE.md#the-quarantine-scriptsquarantine_networksh) before you connect the box.
+**Warning** — Treat the box as hostile. Keep it off trusted networks, including Wi-Fi. The full check needs root access to change the firewall and network settings. Read the [quarantine procedure](ARCHITECTURE.md#quarantine) before you connect the box.
 
 ## Credits
 
@@ -10,7 +10,7 @@ Synthient published the research and the indicators that this program uses. See 
 
 ## AI disclaimer
 
-AI agents were used to write this code. The code can contain errors. The tests use simulated tools. Review the code and read the [limits and items that are not verified](ARCHITECTURE.md#limits-and-items-that-are-not-verified) before you run a full check. A report with no findings does not prove that the box is safe.
+AI agents were used to write this code. The code can contain errors. The tests use simulated tools. Review the code and read the [limits of each check](ARCHITECTURE.md#what-the-report-covers) before you run a full check. A report with no findings does not prove that the box is safe.
 
 ## Installation
 
@@ -33,11 +33,11 @@ make indicators
 
 1. Leave the box disconnected. Choose a dedicated Ethernet port. Do not use a port that carries other traffic.
 2. Run `uv run badbox-botnet-detector` as your normal user. Select the port if prompted and enter your `sudo` password.
-3. Wait for confirmation that the firewall is in place and the capture has started. Then connect the box and switch it on.
+3. Wait for the prompt to connect the box. The prompt can appear [before the capture is ready](ARCHITECTURE.md#capture-start-limitation). If the program reports a capture error, keep the box disconnected or unplug it immediately. Otherwise, connect the box and switch it on.
 4. Accept the debugging prompt on the television. The box must offer `adb` on TCP port 5555.
 5. Wait for the report and quarantine clean-up. Unplug the box before you run `nmcli device connect NAME` to use the port again. Replace `NAME` with the port name.
 
-The capture lasts two hours by default. Use `--hours N` for a longer capture or `--interface NAME` to select the port in advance. Ctrl-C stops the check early. If clean-up fails, disconnect the box immediately.
+The capture lasts two hours by default. This period includes the time before the box connects. Use `--hours N` for a longer capture or `--interface NAME` to select the port in advance. Ctrl-C stops the check early. If clean-up fails, disconnect the box immediately.
 
 ## Partial checks and saved reports
 
@@ -52,7 +52,7 @@ uv run badbox-botnet-detector --help
 
 ## Results
 
-A full check saves the Markdown report, scan data, capture and quarantine log in `captures/`. Use the `scan-data-*.json` file with `--report-from`. Partial checks only print the report.
+A full check saves the Markdown report, scan data, capture and quarantine log in `captures/`. If the file sweep records permission errors, the program saves them in an `unreadable-paths-*.txt` file. Use the `scan-data-*.json` file with `--report-from`. Partial checks only print the report.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -64,7 +64,7 @@ A capture or clean-up error can give status 2 even if the report contains a find
 
 ## Development
 
-Install ShellCheck, Bats and GNU Parallel. After setup, run `make check` and `timeout 900 make test`. See [ARCHITECTURE.md](ARCHITECTURE.md) for the scan sequence, firewall rules, indicator checks, report format and test procedures.
+Install ShellCheck, Bats and GNU Parallel. After setup, run `make check` and `timeout 900 make test`. See [ARCHITECTURE.md](ARCHITECTURE.md) for the scan sequence, quarantine rules and limits of each check.
 
 ## Licence
 

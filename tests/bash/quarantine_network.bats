@@ -952,7 +952,6 @@ assert_no_second_clean_up_by_the_watchdog() {
 
 bats_require_minimum_version 1.5.0
 
-# --- fail ---
 
 @test "incorrect input: fail rejects zero arguments" {
     run fail
@@ -978,7 +977,6 @@ bats_require_minimum_version 1.5.0
     [ "$output" = "error: something broke" ]
 }
 
-# --- warn ---
 
 @test "incorrect input: warn rejects zero arguments, two arguments and an empty message" {
     run warn
@@ -1005,7 +1003,6 @@ bats_require_minimum_version 1.5.0
     [ "$stderr" = "warning: something odd" ]
 }
 
-# --- running_as_root ---
 
 @test "incorrect input: running_as_root rejects extra arguments" {
     assert_rejects_extra_arguments running_as_root
@@ -1020,7 +1017,6 @@ bats_require_minimum_version 1.5.0
     fi
 }
 
-# --- validate_interface_name ---
 
 INVALID_NAME_MESSAGE="error: invalid interface name, use 1 to 15 letters, digits, _, . or -"
 INVALID_NAME_MESSAGE+=" and start with a letter or digit"
@@ -1063,7 +1059,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     done
 }
 
-# --- parse_arguments ---
 
 @test "incorrect input: parse_arguments accepts only the two forms of the options" {
     local arguments
@@ -1109,7 +1104,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     [ "${STOP_WHEN_INPUT_CLOSES}" = false ]
 }
 
-# --- interface_exists ---
 
 @test "incorrect input: interface_exists rejects extra arguments" {
     assert_rejects_extra_arguments interface_exists
@@ -1127,7 +1121,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     [ "$status" -eq 0 ]
 }
 
-# --- require_host_prerequisites ---
 
 @test "incorrect input: require_host_prerequisites rejects extra arguments" {
     pretend_host_is_ready
@@ -1166,7 +1159,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     [ -z "$output" ]
 }
 
-# --- acquire_quarantine_lock ---
 
 @test "incorrect input: acquire_quarantine_lock rejects extra arguments" {
     assert_rejects_extra_arguments acquire_quarantine_lock
@@ -1211,7 +1203,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     [ "$status" -eq 0 ]
 }
 
-# --- profile_exists ---
 
 @test "incorrect input: profile_exists rejects extra arguments" {
     assert_rejects_extra_arguments profile_exists
@@ -1238,7 +1229,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     echo "nmcli connection show box-quarantine" | assert_calls
 }
 
-# --- chain_exists ---
 
 @test "incorrect input: chain_exists rejects zero arguments, extra arguments, other commands and other chains" {
     local message="error: chain_exists requires iptables or ip6tables and one of the two chains"
@@ -1285,7 +1275,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
         | assert_calls
 }
 
-# --- add_firewall_rules ---
 
 @test "incorrect input: add_firewall_rules rejects extra arguments" {
     assert_rejects_extra_arguments add_firewall_rules
@@ -1394,7 +1383,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     run ! grep -F 'RELATED' "${STUB_STATE}/iptables.rules" "${STUB_STATE}/ip6tables.rules"
 }
 
-# --- rule_is_present ---
 
 @test "incorrect input: rule_is_present rejects fewer than three arguments or another command" {
     run rule_is_present iptables INPUT
@@ -1432,7 +1420,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
         "ip6tables -C INPUT -i eno1 -j DROP" | assert_calls
 }
 
-# --- family_firewall_is_intact ---
 
 @test "incorrect input: family_firewall_is_intact rejects zero arguments, extra arguments and other commands" {
     run family_firewall_is_intact
@@ -1531,7 +1518,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     [ "$(wc -l < "${STUB_LOG}")" -eq 11 ]
 }
 
-# --- firewall_is_intact ---
 
 @test "incorrect input: firewall_is_intact rejects extra arguments" {
     assert_rejects_extra_arguments firewall_is_intact
@@ -1564,7 +1550,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     [ -z "$output" ]
 }
 
-# --- delete_rule_if_present ---
 
 @test "incorrect input: delete_rule_if_present rejects fewer than three arguments or another command" {
     run delete_rule_if_present iptables INPUT
@@ -1608,7 +1593,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     echo "iptables -C INPUT -i eno1 -j DROP" | assert_calls
 }
 
-# --- delete_chain_if_present ---
 
 @test "incorrect input: delete_chain_if_present rejects zero arguments, extra arguments, other commands and chains" {
     local message="error: delete_chain_if_present requires iptables or ip6tables and one of the two chains"
@@ -1679,7 +1663,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     echo "iptables -S BOX_QUARANTINE_OUTPUT" | assert_calls
 }
 
-# --- remove_firewall_rules ---
 
 @test "incorrect input: remove_firewall_rules rejects extra arguments" {
     assert_rejects_extra_arguments remove_firewall_rules
@@ -1760,7 +1743,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     assert_call_logged "ip6tables -X BOX_QUARANTINE_OUTPUT"
 }
 
-# --- add_temporary_drops ---
 
 @test "incorrect input: add_temporary_drops rejects extra arguments" {
     assert_rejects_extra_arguments add_temporary_drops
@@ -1803,7 +1785,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     done
 }
 
-# --- delete_tracking_entries_matching ---
 
 @test "incorrect input: delete_tracking_entries_matching rejects zero arguments, two arguments and other options" {
     local arguments
@@ -1873,7 +1854,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     [ "$(grep -c '^conntrack' "${STUB_LOG}")" -eq 3 ]
 }
 
-# --- delete_quarantine_tracking_entries ---
 
 @test "incorrect input: delete_quarantine_tracking_entries rejects extra arguments" {
     assert_rejects_extra_arguments delete_quarantine_tracking_entries
@@ -1906,7 +1886,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     expected_conntrack_calls | assert_calls
 }
 
-# --- close_quarantine_sockets ---
 
 @test "incorrect input: close_quarantine_sockets rejects extra arguments" {
     assert_rejects_extra_arguments close_quarantine_sockets
@@ -1959,7 +1938,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     [ "$(grep -c '^ss' "${STUB_LOG}")" -eq 2 ]
 }
 
-# --- restore_firewall_rules ---
 
 @test "incorrect input: restore_firewall_rules rejects extra arguments" {
     assert_rejects_extra_arguments restore_firewall_rules
@@ -2273,7 +2251,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     assert_no_temporary_drop_left
 }
 
-# --- restore_firewall_if_missing ---
 
 @test "incorrect input: restore_firewall_if_missing rejects extra arguments" {
     assert_rejects_extra_arguments restore_firewall_if_missing
@@ -2357,7 +2334,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     assert_firewall_rules_match_snapshot
 }
 
-# --- remove_temporary_drops ---
 
 @test "incorrect input: remove_temporary_drops rejects extra arguments" {
     assert_rejects_extra_arguments remove_temporary_drops
@@ -2450,7 +2426,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     ! grep -q " without" "${STUB_STATE}/lock_wait.log"
 }
 
-# --- remove_profile ---
 
 @test "incorrect input: remove_profile rejects extra arguments" {
     assert_rejects_extra_arguments remove_profile
@@ -2505,7 +2480,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
         "nmcli connection delete box-quarantine" | assert_calls
 }
 
-# --- process_is_running ---
 
 @test "incorrect input: process_is_running rejects zero arguments, two arguments and a non-numeric id" {
     local arguments
@@ -2547,7 +2521,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     [ -z "$output" ]
 }
 
-# --- wait_for_process_to_end ---
 
 @test "incorrect input: wait_for_process_to_end rejects zero arguments, two arguments and a non-numeric id" {
     local arguments
@@ -2581,7 +2554,6 @@ INVALID_NAME_MESSAGE+=" and start with a letter or digit"
     [ "$status" -eq 0 ]
 }
 
-# --- stop_process ---
 
 @test "incorrect input: stop_process rejects a wrong number of arguments and empty arguments" {
     local arguments
@@ -2730,7 +2702,6 @@ stop_a_held_process_that_ignores_term() {
     process_has_ended "${held_process_id}"
 }
 
-# --- stop_dnsmasq ---
 
 @test "incorrect input: stop_dnsmasq rejects extra arguments" {
     assert_rejects_extra_arguments stop_dnsmasq
@@ -2821,7 +2792,6 @@ stop_a_held_process_that_ignores_term() {
     process_has_ended "${held_process_id}"
 }
 
-# --- process_uses_pid_file and process_is_child_of_this_shell ---
 
 @test "incorrect input: process_uses_pid_file and process_is_child_of_this_shell reject a missing or bad id" {
     local function_name
@@ -2855,7 +2825,6 @@ stop_a_held_process_that_ignores_term() {
     [ "$status" -eq 1 ]
 }
 
-# --- stop_unrecorded_dnsmasq ---
 
 @test "incorrect input: stop_unrecorded_dnsmasq rejects extra arguments" {
     assert_rejects_extra_arguments stop_unrecorded_dnsmasq
@@ -2884,7 +2853,6 @@ stop_a_held_process_that_ignores_term() {
     process_has_ended "${DNSMASQ_PROCESS_ID}"
 }
 
-# --- remove_stale_state ---
 
 @test "incorrect input: remove_stale_state rejects extra arguments" {
     assert_rejects_extra_arguments remove_stale_state
@@ -2992,7 +2960,6 @@ stop_a_held_process_that_ignores_term() {
     } | assert_calls
 }
 
-# --- remove_quarantine ---
 
 @test "incorrect input: remove_quarantine rejects extra arguments" {
     assert_rejects_extra_arguments remove_quarantine
@@ -3142,7 +3109,6 @@ stop_a_held_process_that_ignores_term() {
     } | assert_calls
 }
 
-# --- start_dnsmasq ---
 
 @test "incorrect input: start_dnsmasq rejects extra arguments" {
     assert_rejects_extra_arguments start_dnsmasq
@@ -3154,7 +3120,6 @@ stop_a_held_process_that_ignores_term() {
     echo "${DNSMASQ_CALL}" | assert_calls
 }
 
-# --- fail_because_dnsmasq_stopped ---
 
 @test "incorrect input: fail_because_dnsmasq_stopped rejects extra arguments" {
     assert_rejects_extra_arguments fail_because_dnsmasq_stopped
@@ -3184,7 +3149,6 @@ start_dnsmasq_and_report_its_end() {
     [ "$output" = "error: dnsmasq stopped by itself with exit status 0" ]
 }
 
-# --- wait_for_monitor_turn ---
 
 # Runs wait_for_monitor_turn in a shell of its own, with the option as $1 (true or false). The standard input is the
 # redirection of the call.
@@ -3242,7 +3206,6 @@ turn_with_option() {
     [ -z "$output" ]
 }
 
-# --- monitor_quarantine ---
 
 # dnsmasq may still run after the monitor ends, and it would hold the pipe of "run" open for ever, so the output goes to a
 # file. Sets MONITOR_STATUS and MONITOR_OUTPUT.
@@ -3302,7 +3265,6 @@ run_monitor_for_two_seconds() {
     grep -qx 'readonly MONITOR_TURNS_PER_FIREWALL_CHECK=30' "${SCRIPT_PATH}"
 }
 
-# --- wait_for_link ---
 
 @test "incorrect input: wait_for_link rejects extra arguments" {
     assert_rejects_extra_arguments wait_for_link
@@ -3335,7 +3297,6 @@ run_monitor_for_two_seconds() {
     echo "nmcli -g GENERAL.STATE device show eno1" | assert_calls
 }
 
-# --- wait_one_second and exit_because_standard_input_closed ---
 
 @test "incorrect input: wait_one_second and exit_because_standard_input_closed reject extra arguments" {
     assert_rejects_extra_arguments wait_one_second
@@ -3378,7 +3339,6 @@ run_monitor_for_two_seconds() {
     [ "$status" -eq 0 ]
 }
 
-# --- tell_watchdog ---
 
 @test "incorrect input: tell_watchdog rejects zero arguments, two arguments and an empty message" {
     run tell_watchdog
@@ -3404,7 +3364,6 @@ run_monitor_for_two_seconds() {
     [ "$(<"${BATS_TEST_TMPDIR}/pipe")" = "dnsmasq 5" ]
 }
 
-# --- start_watchdog ---
 
 @test "incorrect input: start_watchdog rejects extra arguments" {
     assert_rejects_extra_arguments start_watchdog
@@ -3459,7 +3418,6 @@ run_monitor_for_two_seconds() {
     assert_nothing_called
 }
 
-# --- run_watchdog ---
 
 @test "incorrect input: run_watchdog rejects extra arguments" {
     assert_rejects_extra_arguments run_watchdog
@@ -3545,7 +3503,6 @@ run_monitor_for_two_seconds() {
     [[ "$output" == *"trap -- '' SIGPIPE"* ]]
 }
 
-# --- finish_quarantine ---
 
 @test "incorrect input: finish_quarantine rejects extra arguments" {
     assert_rejects_extra_arguments finish_quarantine
@@ -3577,7 +3534,6 @@ run_monitor_for_two_seconds() {
     [ "$(<"${BATS_TEST_TMPDIR}/pipe")" = "finished" ]
 }
 
-# --- main ---
 
 @test "incorrect input: main refuses missing, extra and misspelt arguments before it touches anything" {
     pretend_host_is_ready
@@ -3929,7 +3885,6 @@ run_monitor_for_two_seconds() {
     assert_nothing_left_behind
 }
 
-# --- main with the real shell options and with signals ---
 
 # The files are removed once by the check for stale state at the start and once by the clean-up. A second clean-up would
 # make three.
@@ -4099,7 +4054,6 @@ start_main_with_dnsmasq_before_its_pid_file() {
     assert_no_temporary_drop_left
 }
 
-# --- the watchdog ---
 
 assert_signal_ended_main_without_a_second_clean_up() {
     wait_for_main_to_end
@@ -4229,7 +4183,6 @@ assert_signal_ended_main_without_a_second_clean_up() {
     assert_nothing_left_behind
 }
 
-# --- main with --stop-when-input-closes ---
 
 @test "correct behaviour: end of standard input makes main exit with 0 after the full clean-up" {
     open_main_input
@@ -4328,7 +4281,6 @@ assert_signal_ended_main_without_a_second_clean_up() {
     [ "$(count_logged_calls "${CLEANUP_FILES_CALL}")" -eq 2 ]
 }
 
-# --- main watches its firewall and its dnsmasq ---
 
 assert_main_restores_removed_rule() {
     start_main_in_separate_process
@@ -4439,7 +4391,6 @@ assert_main_restores_removed_rule() {
     assert_no_second_clean_up_by_the_watchdog
 }
 
-# --- main with --stop-when-input-closes before the quarantine is active ---
 
 @test "correct behaviour: end of standard input during the wait for the link ends main with 0 and removes everything" {
     printf '%s\n' "20 (unavailable)" > "${STUB_STATE}/device_states"
@@ -4492,7 +4443,6 @@ assert_main_restores_removed_rule() {
     assert_dnsmasq_stopped_and_everything_removed
 }
 
-# --- temporary drops in the stale-state removal and the clean-up ---
 
 @test "internal error: remove_stale_state stops when a temporary forward drop cannot be removed" {
     firewall_is_set_up
@@ -4583,7 +4533,6 @@ assert_main_restores_removed_rule() {
     [[ "$(grep -c '^conntrack' "${STUB_LOG}")" -eq 0 ]]
 }
 
-# --- tracking entries through main ---
 
 @test "correct behaviour: main deletes the tracking entries once the rules are in place, before the profile exists" {
     pretend_host_is_ready

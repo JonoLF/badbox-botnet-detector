@@ -12,7 +12,6 @@ PACKAGE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*")
 ADB_FAILURE_PREFIXES = ("error:", "adb:")
 # A hostile device could list endless paths for one package, and every path costs a pull.
 MAX_APK_PATHS_PER_PACKAGE = 64
-# After this many 'pm path' failures in a row, adb is asked whether the device is still there.
 CONSECUTIVE_FAILURES_BEFORE_DEVICE_CHECK = 3
 
 
@@ -58,7 +57,6 @@ def run_adb_command(
     command = ["adb", *serial_arguments, *arguments]
     command_text = " ".join(command)
     try:
-        # stdin is closed so that adb can never wait on the terminal of the person running this tool.
         return subprocess.run(
             command,
             capture_output=True,
@@ -136,7 +134,6 @@ def read_device_property(serial: str, property_name: str) -> str:
         )
     if not isinstance(property_name, str):
         raise TypeError(f"property_name must be a str, received {type(property_name).__name__}: {property_name!r}")
-    # The name is run by a shell on the device, so it must not be able to carry shell syntax.
     if re.fullmatch(r"[A-Za-z0-9_.]+", property_name) is None:
         raise ValueError(
             f"property_name must contain only letters, digits, underscores and dots, received {property_name!r}"
@@ -187,7 +184,6 @@ def list_package_base_paths(serial: str) -> dict[str, str]:
         base_path, separator, package_name = line.removeprefix("package:").rpartition("=")
         if not line.startswith("package:") or separator == "":
             raise AdbError(f"Device {serial} returned a malformed package line from 'pm list packages': {line!r}")
-        # The package name goes onto an adb command line, so a device must not be able to smuggle in syntax.
         if PACKAGE_NAME_PATTERN.fullmatch(package_name) is None:
             raise AdbError(
                 f"Device {serial} returned a line with an invalid package name from 'pm list packages': {line!r}"
@@ -221,7 +217,6 @@ def read_package_apk_paths(serial: str, package_name: str) -> tuple[list[str], l
         )
     if not isinstance(package_name, str):
         raise TypeError(f"package_name must be a str, received {type(package_name).__name__}: {package_name!r}")
-    # The name is run by a shell on the device, so it must not be able to carry shell syntax or an option.
     if PACKAGE_NAME_PATTERN.fullmatch(package_name) is None:
         raise ValueError(
             f"package_name must be dot-separated words of letters, digits and underscores, received {package_name!r}"
@@ -346,7 +341,6 @@ def device_has_command(serial: str, command_name: str) -> bool:
         )
     if not isinstance(command_name, str):
         raise TypeError(f"command_name must be a str, received {type(command_name).__name__}: {command_name!r}")
-    # The name is run by a shell on the device, so it must not be able to carry shell syntax.
     if re.fullmatch(r"[a-z0-9_]+", command_name) is None:
         raise ValueError(
             f"command_name must contain only lower-case letters, digits and underscores, received {command_name!r}"
@@ -389,7 +383,6 @@ def hash_device_files(serial: str, directories: tuple[str, ...]) -> tuple[list[t
         raise TypeError(f"directories must be a tuple in which every element is a str, received {directories!r}")
     if len(directories) == 0:
         raise ValueError("directories must contain at least one directory, received an empty tuple")
-    # The directories are run by a shell on the device, so they must not be able to carry shell syntax.
     for directory in directories:
         if re.fullmatch(r"/[A-Za-z0-9_./-]+", directory) is None:
             raise ValueError(

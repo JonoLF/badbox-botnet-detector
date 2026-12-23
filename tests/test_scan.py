@@ -633,6 +633,17 @@ class TestCheckOtaCertificates:
         assert (findings, certificate_count) == ([], 0)
         assert "could not open the archive" in unchecked_items[0].cause
 
+    @pytest.mark.parametrize("entries", ({}, {"dir/": b""}))
+    def test_archive_without_certificate_entries_is_unchecked(
+        self, entries: dict[str, bytes], host_archive_path: Path
+    ) -> None:
+        with mock.patch.object(scan.adb, "pull_file", side_effect=pull_writing(zip_bytes(entries))):
+            findings, unchecked_items, certificate_count = check_ota_certificates(SERIAL, INDICATORS, host_archive_path)
+        assert (findings, certificate_count) == ([], 0)
+        assert len(unchecked_items) == 1
+        assert unchecked_items[0].subject == scan.OTA_CERTIFICATES_DEVICE_PATH
+        assert "no certificates" in unchecked_items[0].cause
+
     def test_entry_that_is_not_pem_is_unchecked_and_the_next_entry_is_still_read(self, host_archive_path: Path) -> None:
         content = zip_bytes({"broken": b"no pem here", "good": BAD_OTA_PEM.encode()})
         with mock.patch.object(scan.adb, "pull_file", side_effect=pull_writing(content)):

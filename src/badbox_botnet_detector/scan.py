@@ -30,7 +30,6 @@ HASH_COMMAND_NAME = "sha256sum"
 MODEL_PROPERTY_NAME = "ro.product.model"
 ANDROID_VERSION_PROPERTY_NAME = "ro.build.version.release"
 BUILD_FINGERPRINT_PROPERTY_NAME = "ro.build.fingerprint"
-# The OTA certificate check and the partition sweep are the two steps that are not one APK.
 EXTRA_PROGRESS_STEP_COUNT = 2
 CAPTURE_UNREADABLE_CAUSE_PREFIX = "could not read the capture"
 CAPTURE_ENDED_EARLY_CAUSE = "the capture ended before its full period, so the network check covers only part of it"
@@ -258,7 +257,6 @@ def check_installed_packages(package_apk_paths: dict[str, list[str]], indicators
     for package_name in sorted(package_apk_paths):
         if package_name not in indicators.package_names:
             continue
-        # Many published rows share one description, so each description appears one time.
         descriptions = "; ".join(
             dict.fromkeys(
                 observable.description
@@ -360,7 +358,6 @@ def check_archive_entries(
             )
             break
         entry_location = f"{archive_location} entry {entry.filename!r}"
-        # A hostile archive can raise many kinds of error (ValueError, MemoryError, OSError); none may stop the scan.
         try:
             entry_read = read_entry(archive, entry, identifiers, byte_budget, may_open_nested_archives)
         except ArchiveLimitError as error:
@@ -551,6 +548,8 @@ def check_ota_certificates(
                         )
     finally:
         host_archive_path.unlink(missing_ok=True)
+    if certificate_count == 0 and not unchecked_items:
+        unchecked_items.append(UncheckedItem(OTA_CERTIFICATES_DEVICE_PATH, "the archive contains no certificates"))
     return findings, unchecked_items, certificate_count
 
 
@@ -614,7 +613,6 @@ def check_network_capture(
         return [], [UncheckedItem(str(capture_path), f"{CAPTURE_UNREADABLE_CAUSE_PREFIX}: {error}")], (), (), 0
     unchecked_items: list[UncheckedItem] = []
     if not observations:
-        # An empty capture, or one of unclassified lines only, checked nothing: the port may be wrong.
         unchecked_items.append(UncheckedItem(str(capture_path), "the capture holds no classified packet"))
     matches = network.match_observations(observations, indicators.network_observables)
     findings = [
@@ -627,7 +625,6 @@ def check_network_capture(
         )
         for match in matches
     ]
-    # Unclassified lines such as IPv6 packets are normal in a capture, so they are counted but are not a failure.
     return findings, unchecked_items, observations, matches, unclassified_line_count
 
 
@@ -709,7 +706,6 @@ def scan_device(
                         serial, package_name, device_apk_path, indicators, temporary_directory / f"apk_{index}.apk"
                     )
                 except Exception as error:
-                    # One damaged or hostile APK must not stop the scan of the other packages.
                     apk_findings = []
                     apk_unchecked_items = [
                         UncheckedItem(f"{package_name} ({device_apk_path})", f"the APK check failed: {error!r}")

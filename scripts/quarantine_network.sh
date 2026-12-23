@@ -1,32 +1,18 @@
 #!/usr/bin/env bash
-# Turns an Ethernet port into a dead-end network for a suspect TV box: the box gets an address, the computer as its
-# router and DNS server, but no service answers, and the firewall refuses everything the box initiates. The script only
-# isolates: the traffic is captured by a separate program. Ctrl-C, TERM, HUP and even SIGKILL of this script remove
-# everything that it made.
-#
-# Usage: quarantine_network.sh --interface NAME [--stop-when-input-closes]
-# (as root; "uv run badbox-botnet-detector" is the normal way to start it). With the option, the end of standard
-# input ends the quarantine with the normal clean-up and the exit status 0. Without it, standard input is never read.
-# While the quarantine is active, the script checks its firewall rules and restores them when they are missing.
 
 # Every function reads "$#" only to reject arguments, which shellcheck takes for optional arguments.
 # shellcheck disable=SC2119,SC2120
 
-# The interface is chosen with "--interface NAME" and set by parse_arguments. There is no default on purpose.
 readonly PROFILE_NAME="box-quarantine"
 readonly FIREWALL_CHAIN="BOX_QUARANTINE"
 readonly OUTPUT_FIREWALL_CHAIN="BOX_QUARANTINE_OUTPUT"
-# The only TCP connection that the computer starts to the box: adb.
 readonly ADB_PORT=5555
 # The rules of the two chains. The firewall decides by the direction of the connection in the tracking table, which
 # the computer or the box started, and never by an address. RELATED is not accepted: an ICMP error from the box is not
 # needed, and RELATED would also match what belongs to a connection that the box started.
-# From the box: the reply of a connection that the computer started, and the DHCP request (IPv4 only).
 readonly INPUT_ESTABLISHED_RULE=(-p tcp --sport "${ADB_PORT}" -m conntrack --ctstate ESTABLISHED --ctdir REPLY
     -j ACCEPT)
 readonly INPUT_DHCP_RULE=(-p udp --dport 67 -j ACCEPT)
-# To the box: the DHCP answers of dnsmasq (IPv4 only), the SYN that starts a new connection, which cannot be a
-# mid-stream pick-up, and the packets that follow in the direction of a connection that the computer started.
 readonly OUTPUT_DHCP_RULE=(-p udp --sport 67 --dport 68 -j ACCEPT)
 readonly OUTPUT_NEW_RULE=(-p tcp --dport "${ADB_PORT}" --syn -m conntrack --ctstate NEW -j ACCEPT)
 readonly OUTPUT_ESTABLISHED_RULE=(-p tcp --dport "${ADB_PORT}" -m conntrack --ctstate ESTABLISHED --ctdir ORIGINAL
@@ -36,7 +22,6 @@ readonly QUARANTINE_NETWORK="192.168.77.0/24"
 # Marks the temporary INPUT, OUTPUT and FORWARD drops of a restore, so that they differ from the permanent ones and from
 # rules of the operator, and cannot be mistaken for them when the temporary rules are removed.
 readonly TEMPORARY_RULE_COMMENT="box-quarantine-temporary"
-# A delete that loses an entry to a race is repeated up to this many times in all.
 readonly CONNTRACK_DELETE_ATTEMPTS=3
 readonly SOCKET_CLOSE_ATTEMPTS=3
 readonly DHCP_RANGE="192.168.77.10,192.168.77.20,1h"
@@ -45,15 +30,11 @@ readonly PID_FILE="/run/box-quarantine.pid"
 readonly LOCK_FILE="/run/box-quarantine.lock"
 readonly STOP_OPTION="--stop-when-input-closes"
 readonly USAGE_MESSAGE="usage: quarantine_network.sh --interface NAME [${STOP_OPTION}]"
-# One turn of the monitor loop lasts 0.1 seconds, so the firewall is checked every 3 seconds.
 readonly MONITOR_TURNS_PER_FIREWALL_CHECK=30
 # iptables-legacy exits with status 4 at once when another program holds the xtables lock, unless it is told to wait.
 readonly XTABLES_LOCK_WAIT_SECONDS=5
-# The status of the script when its clean-up could not remove everything.
 readonly CLEANUP_FAILED_STATUS=3
-# Set by parse_arguments.
 STOP_WHEN_INPUT_CLOSES=false
-# A stop that ignores TERM gets KILL after this many polls of 0.1 seconds.
 readonly STOP_WAIT_POLLS=30
 
 # File descriptor 200 holds the lock and 201 is the write end of the pipe to the watchdog. Redirections need literal
@@ -82,8 +63,6 @@ running_as_root() {
     [[ "${EUID}" -eq 0 ]]
 }
 
-# Letters, digits, "_", "." and "-", 1 to 15 characters, the first a letter or a digit. This is checked before the name
-# reaches any command, and the C locale keeps the character ranges strict.
 validate_interface_name() {
     [[ "$#" -eq 1 ]] || fail "validate_interface_name requires exactly one interface name"
 
@@ -93,7 +72,6 @@ validate_interface_name() {
     fi
 }
 
-# The only forms are "--interface NAME" and "--interface NAME --stop-when-input-closes".
 parse_arguments() {
     if [[ "$#" -lt 2 || "$#" -gt 3 || "$1" != --interface ]]; then
         fail "${USAGE_MESSAGE}"
@@ -214,7 +192,6 @@ add_firewall_rules() {
         "${filter_command}" -w "${XTABLES_LOCK_WAIT_SECONDS}" -I FORWARD -o "${INTERFACE}" -j DROP \
             || fail "${filter_command} could not drop forwarding to ${INTERFACE}"
     done
-    # The only traffic from the box that is not a reply: a DHCP request.
     iptables -w "${XTABLES_LOCK_WAIT_SECONDS}" -I "${FIREWALL_CHAIN}" 2 "${INPUT_DHCP_RULE[@]}" \
         || fail "iptables could not allow DHCP requests"
 }
@@ -303,7 +280,6 @@ firewall_is_intact() {
     [[ "${all_intact}" == true ]]
 }
 
-# Status 0: the rule is gone, or never was. 1: the check or the deletion failed.
 delete_rule_if_present() {
     if [[ "$#" -lt 3 || ( "$1" != iptables && "$1" != ip6tables ) ]]; then
         fail "delete_rule_if_present requires iptables or ip6tables, a chain and a rule"
@@ -327,7 +303,6 @@ delete_rule_if_present() {
     }
 }
 
-# Status 0: the chain is gone, or never was. 1: the check, the flush or the deletion failed.
 delete_chain_if_present() {
     if [[ "$#" -ne 2 || ( "$1" != iptables && "$1" != ip6tables ) || ( "$2" != "${FIREWALL_CHAIN}" \
         && "$2" != "${OUTPUT_FIREWALL_CHAIN}" ) ]]; then
@@ -379,9 +354,6 @@ remove_firewall_rules() {
     [[ "${removal_failed}" == false ]]
 }
 
-# The temporary rules that restore_firewall_rules inserts are left behind when the script ends in the middle of a
-# restore: a drop of input from the interface, a drop of output to it, and drops of forwarding from and to it, in both
-# families.
 remove_temporary_drops() {
     [[ "$#" -eq 0 ]] || fail "remove_temporary_drops takes no arguments"
 
@@ -400,8 +372,6 @@ remove_temporary_drops() {
     [[ "${removal_failed}" == false ]]
 }
 
-# The cover of a restore: while the permanent rules are out, nothing from the interface enters the computer or is
-# forwarded, and nothing is sent or forwarded to the interface. A failure ends the script through fail.
 add_temporary_drops() {
     [[ "$#" -eq 0 ]] || fail "add_temporary_drops takes no arguments"
 
@@ -434,7 +404,6 @@ delete_tracking_entries_matching() {
     local conntrack_output conntrack_status attempt
     for ((attempt = 1; attempt <= CONNTRACK_DELETE_ATTEMPTS; attempt++)); do
         conntrack_status=0
-        # The C locale keeps the messages that are compared below in English.
         conntrack_output="$(LC_ALL=C conntrack -D "$1" "${QUARANTINE_NETWORK}" 2>&1)" || conntrack_status=$?
         if [[ "${conntrack_status}" -eq 0 ]]; then
             return 0
@@ -450,12 +419,6 @@ delete_tracking_entries_matching() {
     return 1
 }
 
-# A connection that the box opened while rules were missing is ESTABLISHED for the chain, so it would pass for ever.
-# Deleting every entry of the quarantine network lets only the connections of the computer become ESTABLISHED again.
-# The filter also matches the computer's own address in the network, so open adb connections lose their tracking too
-# and can stall or break: the capture must reconnect after the restore warning. The delete removes tracking state, not
-# sockets: close_quarantine_sockets closes those, and runs before this delete.
-# Both deletions are tried. Status 0: no entry of the network remains. 1: a deletion failed.
 delete_quarantine_tracking_entries() {
     [[ "$#" -eq 0 ]] || fail "delete_quarantine_tracking_entries takes no arguments"
 
@@ -559,7 +522,6 @@ remove_profile() {
     [[ "${delete_status}" -eq 0 || "${delete_status}" -eq 10 ]]
 }
 
-# True when the process runs and is not a zombie, which a process that nobody collects stays for a while.
 process_is_running() {
     if [[ "$#" -ne 1 || ! "$1" =~ ^[0-9]+$ ]]; then
         fail "process_is_running requires a process id"
@@ -573,7 +535,6 @@ process_is_running() {
     [[ "${after_command_name:0:1}" != Z ]]
 }
 
-# Status 0: the process has ended within the wait. 1: it still runs after STOP_WAIT_POLLS polls.
 wait_for_process_to_end() {
     if [[ "$#" -ne 1 || ! "$1" =~ ^[0-9]+$ ]]; then
         fail "wait_for_process_to_end requires a process id"
@@ -589,9 +550,6 @@ wait_for_process_to_end() {
     ! process_is_running "$1"
 }
 
-# TERM first, KILL when the process is still there after the wait, so that a tool that ignores TERM cannot block the
-# clean-up. Works for a child of this shell, which it collects (bash keeps the status of an ended child for wait), and
-# for any other process, for which the poll is the only wait.
 stop_process() {
     if [[ "$#" -ne 2 || -z "$1" || ! "$2" =~ ^[0-9]+$ ]]; then
         fail "stop_process requires a process name and a process id"
@@ -630,7 +588,6 @@ stop_process() {
     esac
 }
 
-# True when the process was started with the pid file of this script, which no other program uses.
 process_uses_pid_file() {
     if [[ "$#" -ne 1 || ! "$1" =~ ^[0-9]+$ ]]; then
         fail "process_uses_pid_file requires a process id"
@@ -647,7 +604,6 @@ process_is_child_of_this_shell() {
 
     local stat_line
     { stat_line="$(<"/proc/$1/stat")"; } 2>/dev/null || return 1
-    # The state letter and the parent process id follow the last closing parenthesis.
     local after_command_name="${stat_line##*) }"
     local from_parent_process_id="${after_command_name#* }"
     [[ "${from_parent_process_id%% *}" == "$$" ]]
@@ -772,7 +728,6 @@ start_dnsmasq() {
     DNSMASQ_PROCESS_ID=$!
 }
 
-# dnsmasq is meant to run until the script ends, so any end of it is an error.
 fail_because_dnsmasq_stopped() {
     [[ "$#" -eq 0 ]] || fail "fail_because_dnsmasq_stopped takes no arguments"
     [[ -n "${DNSMASQ_PROCESS_ID:-}" ]] || fail "dnsmasq was not started"
@@ -814,7 +769,6 @@ exit_because_standard_input_closed() {
     exit 0
 }
 
-# Runs until a signal, an error or, with the option, the end of standard input. A signal interrupts every turn at once.
 monitor_quarantine() {
     [[ "$#" -eq 0 ]] || fail "monitor_quarantine takes no arguments"
     [[ -n "${DNSMASQ_PROCESS_ID:-}" ]] || fail "dnsmasq was not started"
@@ -835,7 +789,6 @@ monitor_quarantine() {
     done
 }
 
-# One second. With the option the wait is ten monitor turns, so that the end of standard input is noticed here too.
 wait_one_second() {
     [[ "$#" -eq 0 ]] || fail "wait_one_second takes no arguments"
 
@@ -864,7 +817,6 @@ wait_for_link() {
     done
 }
 
-# Status 1 when the watchdog cannot be written to, which means that it has ended.
 tell_watchdog() {
     if [[ "$#" -ne 1 || -z "$1" ]]; then
         fail "tell_watchdog requires exactly one non-empty message"
@@ -937,7 +889,6 @@ main() {
     trap '' PIPE
     start_watchdog
 
-    # The watchdog covers every cause of death that these traps cannot, so they only need to exit.
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap 'exit 129' HUP
@@ -961,7 +912,6 @@ main() {
         || fail "could not set the autoconnect of profile ${PROFILE_NAME}"
 
     wait_for_link
-    # The rules can have been removed during the wait, and the address must not reach an open port.
     restore_firewall_if_missing
     nmcli connection up "${PROFILE_NAME}" ifname "${INTERFACE}" </dev/null 200>&- 201>&- \
         || fail "could not bring up profile ${PROFILE_NAME}"
@@ -973,7 +923,6 @@ main() {
     monitor_quarantine
 }
 
-# Sourcing the file, as the tests do, defines the functions without running them or changing the shell options.
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     set -euo pipefail
     main "$@"

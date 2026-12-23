@@ -486,6 +486,7 @@ class TestReadBoxAddress:
         (
             "1 aa:bb 192.168.77.14;reboot box *\n",
             "1 aa:bb 10.0.0.5 box *\n",
+            "1 aa:bb 192.168.77.0 box *\n",
             "1 aa:bb 192.168.77.1 box *\n",
             "1 aa:bb 192.168.77.255 box *\n",
             "1 aa:bb fe80::1 box *\n",
@@ -497,6 +498,11 @@ class TestReadBoxAddress:
     def test_internal_errors(self, line: str, lease_file: Path) -> None:
         lease_file.write_text(line)
         with pytest.raises(run.RunError, match="lease"):
+            run.read_box_address(lease_file)
+
+    def test_invalid_lease_encoding_is_a_run_error(self, lease_file: Path) -> None:
+        lease_file.write_bytes(b"1 aa:bb 192.168.77.14 \xff *\n")
+        with pytest.raises(run.RunError, match="cannot read the lease file"):
             run.read_box_address(lease_file)
 
     def test_correct_output(self, lease_file: Path) -> None:
@@ -517,8 +523,8 @@ class TestTailOfFile:
             run.tail_of_file(Path("log"), 0)
         assert "cannot be read" in run.tail_of_file(tmp_path / "missing", 3)
         log_path = tmp_path / "log"
-        log_path.write_text("one\ntwo\nthree\nfour\n")
-        assert run.tail_of_file(log_path, 2) == "three\nfour"
+        log_path.write_text("one\ntwo\nthree\nfour\x07\n")
+        assert run.tail_of_file(log_path, 2) == "three\nfour\\x07"
 
 
 class TestWaitForBox:
@@ -734,11 +740,11 @@ class TestCheckDevice:
         outcome: run.DeviceCheckOutcome,
         written: list[tuple[str, Any]],
     ) -> None:
-        fakes["scan_device"].side_effect = AdbError("unauthorized")
+        fakes["scan_device"].side_effect = AdbError("unauthorized\x07")
         check()
         assert isinstance(outcome.failure, AdbError)
         assert outcome.address == BOX_ADDRESS
-        assert written[-1] == ("error: the device checks failed: unauthorized", run.sys.stderr)
+        assert written[-1] == (r"error: the device checks failed: unauthorized\x07", run.sys.stderr)
 
     def test_a_failure_before_the_box_has_an_address_is_kept(
         self, check: Callable[..., None], fakes: dict[str, MagicMock], outcome: run.DeviceCheckOutcome
@@ -805,13 +811,14 @@ class TestCheckDevice:
         assert result.unchecked_items == (UncheckedItem("device checks", "aborted"),)
         assert run.scan.exit_status_for(result) == run.scan.EXIT_STATUS_INCOMPLETE
 
-    def test_the_user_is_told_to_connect_and_that_the_period_has_started(
+    def test_connection_prompt_explains_when_the_capture_period_starts(
         self, check: Callable[..., None], written: list[tuple[str, Any]]
     ) -> None:
         check(period_hours=3)
         first_message = written[0][0]
         assert "Connect the box" in first_message
-        assert "period of 3 hours has started" in first_message
+        assert "The capture process has started." in first_message
+        assert "3-hour period includes the time before the box connects" in first_message
         assert "quarantine.log" in first_message
         assert "error:" not in first_message
 
