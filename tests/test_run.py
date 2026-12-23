@@ -811,13 +811,14 @@ class TestCheckDevice:
         assert result.unchecked_items == (UncheckedItem("device checks", "aborted"),)
         assert run.scan.exit_status_for(result) == run.scan.EXIT_STATUS_INCOMPLETE
 
-    def test_the_user_is_told_to_connect_and_that_the_period_has_started(
+    def test_connection_prompt_explains_when_the_capture_period_starts(
         self, check: Callable[..., None], written: list[tuple[str, Any]]
     ) -> None:
         check(period_hours=3)
         first_message = written[0][0]
         assert "Connect the box" in first_message
-        assert "period of 3 hours has started" in first_message
+        assert "The capture process has started." in first_message
+        assert "3-hour period includes the time before the box connects" in first_message
         assert "quarantine.log" in first_message
         assert "error:" not in first_message
 
