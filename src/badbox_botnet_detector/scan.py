@@ -551,6 +551,8 @@ def check_ota_certificates(
                         )
     finally:
         host_archive_path.unlink(missing_ok=True)
+    if certificate_count == 0 and not unchecked_items:
+        unchecked_items.append(UncheckedItem(OTA_CERTIFICATES_DEVICE_PATH, "the archive contains no certificates"))
     return findings, unchecked_items, certificate_count
 
 
