@@ -2,7 +2,165 @@
 
 Check an Android TV box for signs of the Videostrong (XCPE) part of the BADBOX botnet. The program isolates the box on a dedicated Ethernet port, records its traffic and examines it through `adb`.
 
-**Warning** — Treat the box as hostile. Keep it off trusted networks, including Wi-Fi. The full check needs root access to change the firewall and network settings. Read the [quarantine procedure](ARCHITECTURE.md#quarantine) before you connect the box.
+**Warning** — Keep the box disconnected from trusted networks, including Wi-Fi. Treat the box as hostile. A full scan needs root access to change the firewall and network settings. Read the [quarantine procedure](ARCHITECTURE.md#quarantine) before you connect the box.
+
+## Before you start
+
+The development system runs **Pop!_OS 22.04 LTS** on x86_64 with Linux kernel `6.17.9-76061709-generic`. The detector should also work on Ubuntu, but Ubuntu compatibility is unverified.
+
+For a [full scan](#full-scan), you need the following items.
+
+- A dedicated Ethernet port on the computer. Do not use the port that connects the computer to your network.
+- NetworkManager and the [required kernel features](ARCHITECTURE.md#host-requirements).
+- A user account with `sudo` access.
+- A TV box with Android Debug Bridge (`adb`) on TCP port 5555 and a television to see the debugging prompt.
+
+Allow at least two hours for a full scan. If you already have a capture or scan data, you can [use the saved files](#use-saved-files) without the box.
+
+## Installation
+
+Keep the box disconnected during installation.
+
+### 1. Install the system tools
+
+On Pop!_OS or Ubuntu, open a terminal and run these commands.
+
+```sh
+sudo apt update
+sudo apt install git make curl coreutils sudo network-manager iptables conntrack iproute2 dnsmasq-base util-linux tcpdump adb
+```
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if you do not already have it. Check that your terminal can find it.
+
+```sh
+uv --version
+```
+
+### 2. Get the source code
+
+Clone the repository and enter the project directory.
+
+```sh
+git clone https://github.com/JonoLF/badbox-botnet-detector.git
+cd badbox-botnet-detector
+```
+
+If you downloaded a source archive, extract it and enter the extracted directory instead. The Python wheel alone lacks the quarantine script and the indicator file.
+
+### 3. Install the dependencies and download the indicators
+
+Run these commands from the project directory as your normal user.
+
+```sh
+uv sync
+make indicators
+```
+
+`uv sync` installs the project dependencies and Python 3.14 or later if necessary. `make indicators` downloads the Synthient indicators and checks the SHA-256 digest. After this step, you can scan offline.
+
+### 4. Check the installation
+
+```sh
+uv run badbox-botnet-detector --help
+```
+
+The command lists the available options. It does not start a scan or change the network settings.
+
+## Full scan
+
+### Start the scan
+
+Leave the box disconnected. From the project directory, run this command as your normal user.
+
+```sh
+uv run badbox-botnet-detector
+```
+
+Select the dedicated Ethernet port if the program asks. Enter your `sudo` password when prompted.
+
+By default, the capture lasts two hours. The timer includes the time before you connect the box. To select the port in advance and capture for four hours, use this command instead. Replace `enp3s0` with the name of your dedicated port.
+
+```sh
+uv run badbox-botnet-detector --interface enp3s0 --hours 4
+```
+
+### Connect the box
+
+**Warning** — If the program reports a capture error, keep the box disconnected or unplug it immediately. The [connection prompt can appear before the capture is ready](ARCHITECTURE.md#capture-start-limitation).
+
+1. Wait for the program to ask you to connect the box.
+2. Connect the box to the dedicated Ethernet port.
+3. Switch on the box.
+4. Accept the debugging prompt on the television.
+5. Wait for the report and quarantine clean-up. To stop the scan early, press Ctrl-C.
+
+### Disconnect the box
+
+**Warning** — Unplug the box before you reconnect the port to another network. If clean-up fails, unplug the box immediately.
+
+After successful clean-up, the port stays disconnected. To use the port again, replace `NAME` with the port name and run this command.
+
+```sh
+nmcli device connect NAME
+```
+
+## Results
+
+Read `captures/report-*.md` first. Check which items the program could not examine. A report with no findings does not prove that the box is safe. A package name match alone does not confirm an infection.
+
+A full scan saves these files in `captures/`. The asterisk represents the start time of the scan.
+
+| File | Contents |
+| --- | --- |
+| `report-*.md` | Markdown report with findings and incomplete checks |
+| `scan-data-*.json` | Scan data for a new copy of the report |
+| `capture-*.log` | Network traffic that `tcpdump` recorded |
+| `quarantine-*.log` | Quarantine log |
+| `unreadable-paths-*.txt` | Paths that the file check could not read because of permission errors, if any |
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | All checks completed without a finding. |
+| 1 | At least one indicator matched. Other items can still be unchecked. |
+| 2 | An error occurred, or some items were not checked and there was no finding. |
+
+A capture or clean-up error can give status 2 even if the report contains a finding.
+
+## Use saved files
+
+Replace `PATH` with the path to the specified file. Neither command connects to the box.
+
+### Print a report again
+
+Use the `scan-data-*.json` file from a full scan. Use `--report-from` on its own.
+
+```sh
+uv run badbox-botnet-detector --report-from PATH
+```
+
+### Check a saved capture
+
+Use the original `capture-*.log` file.
+
+```sh
+uv run badbox-botnet-detector --only-network-check PATH
+```
+
+## Check the device only
+
+**Warning** — Use an existing isolated connection. Partial checks do not isolate the box.
+
+Replace `HOST:PORT` with the address and debugging port of the box.
+
+```sh
+uv run badbox-botnet-detector --only-device-checks HOST:PORT
+```
+
+You can combine `--only-device-checks` and `--only-network-check` in one command. Partial checks print the report without saving it.
+
+## Contributions
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development tools, tests and pull request procedure.
 
 ## Credits
 
@@ -11,60 +169,6 @@ Synthient published the research and the indicators that this program uses. See 
 ## AI disclaimer
 
 AI agents were used to write this code. The code can contain errors. The tests use simulated tools. Review the code and read the [limits of each check](ARCHITECTURE.md#what-the-report-covers) before you run a full check. A report with no findings does not prove that the box is safe.
-
-## Installation
-
-Use the repository or the extracted source archive on Linux. The wheel alone lacks the quarantine script and the indicator file. Install [uv](https://docs.astral.sh/uv/). On Debian or Ubuntu, install the tools for a full check with this command.
-
-```sh
-sudo apt install make curl coreutils sudo network-manager iptables conntrack iproute2 dnsmasq-base util-linux tcpdump adb
-```
-
-From the project directory, run these commands as your normal user.
-
-```sh
-uv sync
-make indicators
-```
-
-`uv` installs Python 3.14 or later and the project dependencies. `make indicators` downloads the file from Synthient and checks its SHA-256 digest. You can then scan offline. See [host requirements](ARCHITECTURE.md#host-requirements) for kernel features and partial checks.
-
-## Full check
-
-1. Leave the box disconnected. Choose a dedicated Ethernet port. Do not use a port that carries other traffic.
-2. Run `uv run badbox-botnet-detector` as your normal user. Select the port if prompted and enter your `sudo` password.
-3. Wait for the prompt to connect the box. The prompt can appear [before the capture is ready](ARCHITECTURE.md#capture-start-limitation). If the program reports a capture error, keep the box disconnected or unplug it immediately. Otherwise, connect the box and switch it on.
-4. Accept the debugging prompt on the television. The box must offer `adb` on TCP port 5555.
-5. Wait for the report and quarantine clean-up. Unplug the box before you run `nmcli device connect NAME` to use the port again. Replace `NAME` with the port name.
-
-The capture lasts two hours by default. This period includes the time before the box connects. Use `--hours N` for a longer capture or `--interface NAME` to select the port in advance. Ctrl-C stops the check early. If clean-up fails, disconnect the box immediately.
-
-## Partial checks and saved reports
-
-Partial checks do not isolate the box. Use an existing isolated connection for device checks. You can combine the two `--only-` options. Use `--report-from` on its own to print a saved result.
-
-```sh
-uv run badbox-botnet-detector --only-device-checks HOST:PORT
-uv run badbox-botnet-detector --only-network-check PATH
-uv run badbox-botnet-detector --report-from PATH
-uv run badbox-botnet-detector --help
-```
-
-## Results
-
-A full check saves the Markdown report, scan data, capture and quarantine log in `captures/`. If the file sweep records permission errors, the program saves them in an `unreadable-paths-*.txt` file. Use the `scan-data-*.json` file with `--report-from`. Partial checks only print the report.
-
-| Exit status | Meaning |
-| --- | --- |
-| 0 | All checks completed without a finding. |
-| 1 | At least one indicator matched. Other items can still be unchecked. |
-| 2 | An error occurred, or some items were not checked and there was no finding. |
-
-A capture or clean-up error can give status 2 even if the report contains a finding. A package name match alone does not confirm an infection. Check the report for gaps in coverage.
-
-## Development
-
-Install ShellCheck, Bats and GNU Parallel. After setup, run `make check` and `timeout 900 make test`. See [ARCHITECTURE.md](ARCHITECTURE.md) for the scan sequence, quarantine rules and limits of each check.
 
 ## Licence
 
