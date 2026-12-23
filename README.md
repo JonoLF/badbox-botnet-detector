@@ -37,7 +37,7 @@ make indicators
 4. Accept the debugging prompt on the television. The box must offer `adb` on TCP port 5555.
 5. Wait for the report and quarantine clean-up. Unplug the box before you run `nmcli device connect NAME` to use the port again. Replace `NAME` with the port name.
 
-The capture lasts two hours by default. Use `--hours N` for a longer capture or `--interface NAME` to select the port in advance. Ctrl-C stops the check early. If clean-up fails, disconnect the box immediately.
+The capture lasts two hours by default. This period includes the time before the box connects. Use `--hours N` for a longer capture or `--interface NAME` to select the port in advance. Ctrl-C stops the check early. If clean-up fails, disconnect the box immediately.
 
 ## Partial checks and saved reports
 
@@ -52,7 +52,7 @@ uv run badbox-botnet-detector --help
 
 ## Results
 
-A full check saves the Markdown report, scan data, capture and quarantine log in `captures/`. Use the `scan-data-*.json` file with `--report-from`. Partial checks only print the report.
+A full check saves the Markdown report, scan data, capture and quarantine log in `captures/`. If the file sweep records permission errors, the program saves them in an `unreadable-paths-*.txt` file. Use the `scan-data-*.json` file with `--report-from`. Partial checks only print the report.
 
 | Exit status | Meaning |
 | --- | --- |

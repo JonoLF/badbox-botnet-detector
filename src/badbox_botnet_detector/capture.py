@@ -160,8 +160,7 @@ def capture_traffic(
 ) -> CaptureResult:
     """Capture the traffic of the interface into a new file for the period and return what was captured.
 
-    on_started is called once, after tcpdump has started and the reader thread runs. An exception of the callback ends
-    the capture like any other error: tcpdump is collected first.
+    on_started is called after the capture process and reader thread launch. It does not indicate tcpdump readiness.
 
     KeyboardInterrupt and every other error reach the caller after tcpdump is collected, the file is closed and kept,
     and the bar is closed.

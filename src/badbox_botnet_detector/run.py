@@ -341,8 +341,7 @@ def check_device(
 ) -> None:
     """Thread body: tell the user to connect the box, wait for it, and run the device checks.
 
-    The message to connect the box waits until the capture runs, so that the first packets after DHCP are recorded.
-    When the capture did not start, the message is not printed and the device checks are not done.
+    Wait for the capture process to launch before asking the user to connect the box.
 
     The abort signal goes to the scan, which then stops between its steps and ends with scan.ScanAbortedError. That
     is kept in the outcome like any failure, but it is not announced, because the user asked for it.
@@ -361,8 +360,8 @@ def check_device(
         require_type("abort_signal", abort_signal, (threading.Event, type(None)))
         wait_for_capture_to_start(capture_started, stop_waiting, outcome)
         tqdm.write(
-            f"The firewall is in place and the capture has started. The capture period of {period_hours} hours has "
-            "started, and it includes the time before the box connects. Connect the box to the port and power it on. "
+            f"The capture process has started. The {period_hours}-hour period includes the time before the box "
+            "connects. Connect the box to the port and power it on. "
             f"The script log is {log_path}."
         )
         wait_for_log_line(process, log_path, QUARANTINE_ACTIVE_MARKER, stop_waiting)
