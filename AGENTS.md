@@ -4,7 +4,7 @@
 
 This project checks an Android TV box for the BADBOX botnet. Synthient names this part of the botnet Videostrong (XCPE). One command isolates the box on an Ethernet port, records its traffic, examines it through `adb`, and prints one report. The report compares the box with the Synthient indicators. The box is hostile. Every string and byte from the device, the lease file and the capture is untrusted input. Validate it before you use it.
 
-Read `README.md` for setup and `ARCHITECTURE.md` for how the program works, for its limits and for the items that are not verified.
+Read `README.md` for setup and `ARCHITECTURE.md` for how the program works and what it can detect.
 
 ## Layout
 
