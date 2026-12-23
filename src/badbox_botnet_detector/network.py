@@ -22,7 +22,6 @@ CAPTURE_LINE_PATTERN = re.compile(
     rf"IP (?P<source_address>{ADDRESS_PATTERN})(?:\.(?P<source_port>[0-9]{{1,5}}))? > "
     rf"(?P<destination_address>{ADDRESS_PATTERN})(?:\.(?P<destination_port>[0-9]{{1,5}}))?: (?P<payload>.*)"
 )
-# The port is missing on a later fragment and on an ICMP packet, so such a packet is read with port 0.
 NO_PORT = 0
 DNS_HEADER_PATTERN = re.compile(r"[!-~]+ (?:\[[^\]]*\] )*")
 # One question: the type, an optional class such as CHAOS or (QM), then the name. Each match is anchored, so a long
@@ -112,7 +111,6 @@ def parse_capture_line(line: str) -> tuple[NetworkObservation, ...]:
         ip_address(source_address)
         ip_address(destination_address)
     except ValueError:
-        # The text has the shape of an address but is not one, such as 999.1.1.1, so the line is not classifiable.
         return ()
     except Exception as error:
         raise RuntimeError(f"unexpected failure while parsing capture line {line[:200]!r}: {error!r}") from error
@@ -139,7 +137,6 @@ def parse_capture_line(line: str) -> tuple[NetworkObservation, ...]:
         return (build_observation(ObservationKind.UDP_PACKET, None, None),)
     if TCP_SYN_PAYLOAD_PATTERN.fullmatch(payload) is not None:
         return (build_observation(ObservationKind.TCP_CONNECTION, None, None),)
-    # Any other payload still names the destination, and a published address must match whatever tcpdump decoded.
     return (build_observation(ObservationKind.OTHER_PACKET, None, None),)
 
 
@@ -262,7 +259,6 @@ def match_observation(
                 host_is_ip_address = True
 
             if host_is_ip_address:
-                # Every kind of packet, a DNS query too, is matched by the address it was sent to.
                 is_match = observable.host == observation.destination_address
             elif dns_query_name is not None:
                 is_match = observable.host not in SHARED_HOSTS and is_same_or_subdomain(dns_query_name, observable.host)

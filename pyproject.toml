@@ -40,6 +40,11 @@ indent-width = 4
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "N"]
+extend-select = ["PGH003", "PGH004", "RUF100", "S102", "S202", "S307", "S602", "S604", "S605", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"argparse".msg = "Use Typer for the command line."
+"unittest.TestCase".msg = "Use pytest functions or classes."
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

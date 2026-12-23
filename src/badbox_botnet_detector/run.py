@@ -47,7 +47,6 @@ LOG_POLL_SECONDS = 0.5
 LINK_WAIT_MARKER = "Waiting for a link on"
 QUARANTINE_ACTIVE_MARKER = "Quarantine is active"
 STOP_WHEN_INPUT_CLOSES_OPTION = "--stop-when-input-closes"
-# The script prints a line with this prefix when it had to restore its firewall rules. The report must show it.
 FIREWALL_WARNING_PREFIX = "warning: firewall rules were missing"
 CAPTURE_BAR_POSITION = 0
 SCAN_BAR_POSITION = 1
@@ -63,7 +62,6 @@ COMMAND_DESCRIPTION = (
 CAPTURE_CHECK_HINT = "uv run badbox-botnet-detector --only-network-check PATH [--only-device-checks HOST:PORT]"
 EXIT_STATUS_ERROR = scan.EXIT_STATUS_INCOMPLETE
 TYPER_INTERRUPT_STATUS = 130
-# The script cleans up in seconds after its input closes. A wait this long is reported, and the wait goes on.
 QUARANTINE_END_TIMEOUT_SECONDS = 180.0
 # After the abort signal, the device thread gets this long to stop. One adb command in progress cannot be interrupted.
 DEVICE_THREAD_ABORT_WAIT_SECONDS = 10.0
@@ -84,7 +82,6 @@ class DeviceCheckOutcome:
     address: str | None = None
     result: scan.ScanResult | None = None
     failure: Exception | None = None
-    # Set by the main thread before it stops the wait, when the capture could not start.
     capture_failure: Exception | None = None
 
 
@@ -388,7 +385,6 @@ def unchecked_device_result(address: str | None, indicators: Indicators, error: 
         unchecked_item = scan.UncheckedItem("device checks", str(error))
     else:
         unchecked_item = scan.UncheckedItem("all device checks", f"the device checks failed: {error}")
-    # An aborted scan keeps what it found before it stopped.
     findings = error.findings if isinstance(error, scan.ScanAbortedError) else ()
     return scan.ScanResult(
         device_serial="no address" if address is None else f"{address}:{ADB_PORT}",
@@ -427,7 +423,6 @@ def device_result_from(outcome: DeviceCheckOutcome, indicators: Indicators) -> s
         raise RunError("the device checks ended without a result")
     failure = outcome.failure
     if isinstance(failure, BoxWaitStoppedError) and outcome.capture_failure is not None:
-        # The wait ended because the capture failed after it was launched, so that failure is the real cause.
         failure = BoxWaitStoppedError(f"the capture failed: {outcome.capture_failure}")
     return unchecked_device_result(outcome.address, indicators, failure)
 
@@ -668,7 +663,6 @@ def stop_device_thread(device_thread: threading.Thread, abort_signal: threading.
     command in progress cannot be interrupted. A Ctrl-C during the wait is said and ends the wait, so the quarantine can
     still be ended.
     """
-    # Duck-typed: the tests replace threading.Thread, so isinstance against it is not possible there.
     if not callable(getattr(device_thread, "join", None)) or not callable(getattr(device_thread, "is_alive", None)):
         raise TypeError(f"device_thread must be a thread, received {type(device_thread).__name__}: {device_thread!r}")
     require_type("abort_signal", abort_signal, threading.Event)
@@ -783,7 +777,6 @@ def run_with_quarantine(
                     file=sys.stderr,
                 )
                 if isinstance(capture_outcome, capture.CaptureResult):
-                    # The port was not isolated for the whole capture, so the network check is only partial.
                     capture_outcome = dataclasses.replace(capture_outcome, completed_full_period=False)
             report_text, report_status, full_result = build_report(device_result, capture_outcome)
             try:
@@ -821,7 +814,6 @@ def run_with_quarantine(
                 report_device_outcome_after_error(outcome)
     finally:
         stop_waiting.set()
-        # Ctrl-C, or another way out that the handlers did not stop the thread on, aborts the scan before the end.
         if device_thread is not None and device_thread.is_alive() and not abort_signal.is_set():
             stop_device_thread(device_thread, abort_signal)
         script_status = end_quarantine(process)
@@ -853,7 +845,6 @@ def run_partial_check(device_address: str | None, capture_file: Path | None) -> 
         try:
             result = scan.scan_device(device_address, indicators, DEVICE_ONLY_BAR_POSITION)
         except Exception as error:
-            # The capture file is still checked, as in the full run.
             print(f"error: the device checks failed: {scan.escape_text(str(error))}", file=sys.stderr)
             result = dataclasses.replace(unchecked_device_result(None, indicators, error), device_serial=device_address)
     else:
@@ -888,7 +879,6 @@ def run_command(
 
 def print_error(error: Exception) -> None:
     """Print an error of the program on the standard error."""
-    # The text may come from the hostile box, so control characters are made visible.
     print(f"error: {scan.escape_text(str(error))}", file=sys.stderr)
 
 

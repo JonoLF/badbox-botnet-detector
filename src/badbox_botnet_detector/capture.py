@@ -16,7 +16,6 @@ DEFAULT_PERIOD_HOURS = 2
 PROGRESS_INTERVAL_SECONDS = 1.0
 # timeout exits with this status when it had to end the command at the end of the period, which is the success case.
 TIMEOUT_PERIOD_ENDED_STATUS = 124
-# The longest name Linux accepts is 15 characters. The name goes on a root command line, so the shape is strict.
 INTERFACE_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
 CAPTURE_FILE_NAME_PREFIX = "capture-"
 CAPTURE_FILE_NAME_SUFFIX = ".log"
@@ -133,7 +132,7 @@ def copy_lines(source: IO[str], destination: IO[str], state: ReaderState) -> Non
             destination.write(line)
             destination.flush()
             state.line_count += 1
-    except BaseException as error:  # noqa: BLE001 - handed to the main thread, which raises it
+    except BaseException as error:
         state.failure = error
     finally:
         # Closing the pipe lets tcpdump end on a broken pipe when the file can no longer be written.

@@ -232,8 +232,6 @@ def extract_markdown_table(
     if not table_lines:
         raise IndicatorFormatError(f"no table under heading {heading_line!r}: the text ends first")
 
-    # shortcut: an escaped pipe inside a cell is not supported; it fails the cell count check, so upgrade the
-    # splitting only if the published tables ever need one.
     split_rows: list[tuple[str, ...]] = []
     for table_line in table_lines:
         if not table_line.endswith("|"):
@@ -331,7 +329,6 @@ def classify_certificate_role(role: str) -> CertificateTarget:
     if not isinstance(role, str):
         raise TypeError(f"role must be a str, got {type(role).__name__}: {role!r}")
 
-    # An unknown role must fail rather than default, so that a new upstream row is noticed.
     if role not in CERTIFICATE_TARGET_BY_ROLE:
         raise IndicatorFormatError(
             f"unknown certificate role {role!r}; expected one of {sorted(CERTIFICATE_TARGET_BY_ROLE)}"
@@ -413,7 +410,6 @@ def classify_network_observable_kind(type_cell: str) -> NetworkObservableKind:
     if not isinstance(type_cell, str):
         raise TypeError(f"type_cell must be a str, got {type(type_cell).__name__}: {type_cell!r}")
 
-    # An unknown type must fail rather than default, so that a new upstream type is noticed.
     if type_cell not in NETWORK_OBSERVABLE_KIND_BY_TYPE:
         raise IndicatorFormatError(
             f"unknown network observable type {type_cell!r}; expected one of {sorted(NETWORK_OBSERVABLE_KIND_BY_TYPE)}"
