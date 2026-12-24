@@ -1,4 +1,4 @@
-.PHONY: check fix format test indicators
+.PHONY: check fix format test indicators release
 
 check:
 	uv run ruff check
@@ -28,3 +28,6 @@ indicators:
 	curl --fail --silent --show-error --max-time 60 "$(INDICATORS_URL)" > "$$temporary"; \
 	printf '%s  %s\n' "$(INDICATORS_SHA256)" "$$temporary" | sha256sum --check -; \
 	mv -T "$$temporary" "$(INDICATORS_FILE)"
+
+release:
+	./scripts/release.sh

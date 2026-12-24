@@ -30,7 +30,7 @@ dev = [
 ]
 
 [tool.uv.build-backend]
-source-include = ["scripts/quarantine_network.sh", "Makefile", "ARCHITECTURE.md", "tests/**"]
+source-include = ["scripts/*.sh", "Makefile", "ARCHITECTURE.md", "tests/**"]
 source-exclude = ["src/badbox_botnet_detector/data/synthient_readme.md*", "**/__pycache__"]
 wheel-exclude = ["badbox_botnet_detector/data/synthient_readme.md*"]
 
