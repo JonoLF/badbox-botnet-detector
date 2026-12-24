@@ -21,6 +21,16 @@ For a [full scan](#full-scan), you need the following items.
 
 Allow at least two hours for a full scan. If you already have a capture or scan data, you can [use the saved files](#use-saved-files) without the box.
 
+### Enable debugging on the box
+
+Keep the Ethernet cable unplugged and Wi-Fi off while you change these settings.
+
+1. Open **Settings** and select **About**. Look under **Device Preferences** or **System** if necessary.
+2. Highlight **Build**, **Build number** or **Android TV OS build**. Press **OK** seven times to show **Developer options**.
+3. Open **Developer options** and enable **USB debugging**. If the box has an **ADB over network** option, enable it. If the box lets you select a port, select `5555`.
+
+The full scan uses ADB over Ethernet on TCP port 5555. See the [Android TV setup instructions](https://developer.android.com/training/tv/get-started/create#run_on_a_physical_device) for the developer settings.
+
 ## Installation
 
 Keep the box disconnected during installation.
