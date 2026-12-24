@@ -1,5 +1,7 @@
 setup() {
     cp "$BATS_TEST_DIRNAME/../../Makefile" "$BATS_TEST_TMPDIR/"
+    mkdir "$BATS_TEST_TMPDIR/scripts"
+    cp "$BATS_TEST_DIRNAME/../../scripts/indicators.sh" "$BATS_TEST_TMPDIR/scripts/"
     cd "$BATS_TEST_TMPDIR" || return 1
     export PATH="$BATS_TEST_TMPDIR:$PATH"
     cat > curl <<'STUB'
